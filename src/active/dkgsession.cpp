@@ -916,7 +916,7 @@ std::vector<CFinalCommitment> ActiveDKGSession::FinalizeCommitments()
 
         const bool isQuorumRotationEnabled{
             IsQuorumRotationEnabled(m_chainman.GetConsensus(), params, m_quorum_base_block_index)};
-        fqc.nVersion = CFinalCommitment::GetVersion(isQuorumRotationEnabled,
+        fqc.nVersion = CFinalCommitment::GetVersion(params.type, isQuorumRotationEnabled,
                                                     BLSSchemeAfter(m_quorum_base_block_index, m_chainman.GetConsensus()));
         fqc.quorumIndex = isQuorumRotationEnabled ? quorumIndex : 0;
 
@@ -993,7 +993,7 @@ CFinalCommitment ActiveDKGSession::FinalizeSingleCommitment()
     fqc.quorumPublicKey = m_mn_activeman.GetQuorumPubKey(params.type);
     const bool isQuorumRotationEnabled{
         IsQuorumRotationEnabled(m_chainman.GetConsensus(), params, m_quorum_base_block_index)};
-    fqc.nVersion = CFinalCommitment::GetVersion(isQuorumRotationEnabled,
+    fqc.nVersion = CFinalCommitment::GetVersion(params.type, isQuorumRotationEnabled,
                                                 BLSSchemeAfter(m_quorum_base_block_index, m_chainman.GetConsensus()));
     fqc.quorumIndex = isQuorumRotationEnabled ? quorumIndex : 0;
 

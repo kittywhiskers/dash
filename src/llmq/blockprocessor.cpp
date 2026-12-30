@@ -389,7 +389,10 @@ bool CQuorumBlockProcessor::ProcessCommitment(Chainstate& chainstate, int nHeigh
     }
 
     if (qc.IsNull()) {
-        if (!qc.VerifyNull(llmq_params)) {
+        const CBlockIndex* base_index{m_chainman.m_blockman.LookupBlockIndex(qc.quorumHash)};
+        const bool rotation_enabled{base_index != nullptr &&
+                                    IsQuorumRotationEnabled(m_chainman.GetConsensus(), llmq_params, base_index)};
+        if (!qc.VerifyNull(llmq_params, rotation_enabled)) {
             LogPrint(BCLog::LLMQ,
                      "%s -- height=%d, type=%d, quorumIndex=%d, quorumHash=%s, signers=%s, validMembers=%dqc "
                      "verifynull failed.\n",
@@ -1387,7 +1390,7 @@ std::optional<std::vector<CFinalCommitment>> CQuorumBlockProcessor::GetMineableC
             // null commitment required
             cf = CFinalCommitment(llmqParams, quorumHash);
             cf.quorumIndex = static_cast<int16_t>(quorumIndex);
-            cf.nVersion = CFinalCommitment::GetVersion(rotation_enabled, bls_scheme);
+            cf.nVersion = CFinalCommitment::GetVersion(llmqParams.type, rotation_enabled, bls_scheme);
             ss << "{ created nversion[" << cf.nVersion << "] quorumIndex[" << cf.quorumIndex << "] }";
         } else {
             cf = minableCommitments.at(it->second);

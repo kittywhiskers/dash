@@ -269,7 +269,7 @@ FUZZ_TARGET(llmq_commitment_verify, .init = initialize_llmq_commitment)
     (void)qc.IsNull();
     for (const auto type : ALL_LLMQ_TYPES) {
         if (const auto params_opt = Params().GetLLMQ(type)) {
-            (void)qc.VerifyNull(*params_opt);
+            (void)qc.VerifyNull(*params_opt, /*rotation_enabled=*/params_opt->useRotation);
             (void)qc.VerifySizes(*params_opt);
         }
     }

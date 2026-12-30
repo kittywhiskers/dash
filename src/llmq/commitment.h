@@ -48,6 +48,9 @@ public:
     static constexpr uint16_t LEGACY_BLS_INDEXED_QUORUM_VERSION = 2;
     static constexpr uint16_t BASIC_BLS_NON_INDEXED_QUORUM_VERSION = 3;
     static constexpr uint16_t BASIC_BLS_INDEXED_QUORUM_VERSION = 4;
+    //! A commitment of a quorum type on BLS24-509: a 256-byte quorum key and 64-byte signatures
+    static constexpr uint16_t BLS24_NON_INDEXED_QUORUM_VERSION = 5;
+    static constexpr uint16_t BLS24_INDEXED_QUORUM_VERSION = 6;
 
     uint16_t nVersion{LEGACY_BLS_NON_INDEXED_QUORUM_VERSION};
     Consensus::LLMQType llmqType{Consensus::LLMQType::LLMQ_NONE};
@@ -77,10 +80,11 @@ public:
 
     //! bls12_scheme: the one in force for the block, for a commitment on BLS12-381
     bool VerifySignatureAsync(const llmq::UtilParameters& util_params,
-                              CCheckQueueControl<utils::BlsCheck>* queue_control, BLSScheme scheme) const;
+                              CCheckQueueControl<utils::BlsCheck>* queue_control, BLSScheme bls12_scheme) const;
     //! std::nullopt skips signature verification; a value verifies signatures under that scheme.
     bool Verify(const llmq::UtilParameters& util_params, std::optional<BLSScheme> sig_scheme) const;
-    bool VerifyNull(const Consensus::LLMQParams& llmq_params) const;
+    //! rotation_enabled: IsQuorumRotationEnabled() for the quorum's base block
+    bool VerifyNull(const Consensus::LLMQParams& llmq_params, bool rotation_enabled) const;
     bool VerifySizes(const Consensus::LLMQParams& params) const;
 
     //! The scheme of a commitment on BLS12-381, legacy iff nVersion is one of the two legacy-BLS commitment versions
@@ -93,18 +97,26 @@ public:
 
     [[nodiscard]] constexpr bool HasKnownVersion() const
     {
+        if (Consensus::CurveOf(llmqType) == Consensus::LLMQCurve::BLS24_509) {
+            return nVersion == BLS24_NON_INDEXED_QUORUM_VERSION || nVersion == BLS24_INDEXED_QUORUM_VERSION;
+        }
         return nVersion >= LEGACY_BLS_NON_INDEXED_QUORUM_VERSION && nVersion <= BASIC_BLS_INDEXED_QUORUM_VERSION;
     }
 
     //! Whether the commitment carries a quorum index, as one of a rotating quorum type does
     [[nodiscard]] constexpr bool IsIndexed() const
     {
-        return nVersion == LEGACY_BLS_INDEXED_QUORUM_VERSION || nVersion == BASIC_BLS_INDEXED_QUORUM_VERSION;
+        return HasKnownVersion() && nVersion % 2 == 0;
     }
 
-    [[nodiscard]] static constexpr uint16_t GetVersion(const bool is_rotation_enabled, const BLSScheme scheme)
+    //! bls12_scheme: the one in force after the quorum's base block, for a type on BLS12-381
+    [[nodiscard]] static constexpr uint16_t GetVersion(const Consensus::LLMQType type, const bool is_rotation_enabled,
+                                                       const BLSScheme bls12_scheme)
     {
-        if (scheme == BLSScheme::Legacy) { // NOLINT(bls-legacy-scheme)
+        if (Consensus::CurveOf(type) == Consensus::LLMQCurve::BLS24_509) {
+            return is_rotation_enabled ? BLS24_INDEXED_QUORUM_VERSION : BLS24_NON_INDEXED_QUORUM_VERSION;
+        }
+        if (bls12_scheme == BLSScheme::Legacy) { // NOLINT(bls-legacy-scheme)
             return is_rotation_enabled ? LEGACY_BLS_INDEXED_QUORUM_VERSION : LEGACY_BLS_NON_INDEXED_QUORUM_VERSION;
         }
         return is_rotation_enabled ? BASIC_BLS_INDEXED_QUORUM_VERSION : BASIC_BLS_NON_INDEXED_QUORUM_VERSION;

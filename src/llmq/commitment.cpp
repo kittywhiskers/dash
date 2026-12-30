@@ -10,6 +10,7 @@
 #include <util/std23.h>
 
 #include <bls/bls.h>
+#include <bls/scheme.h>
 #include <chain.h>
 #include <checkqueue.h>
 #include <consensus/params.h>
@@ -36,8 +37,6 @@
 #include <stddef.h>
 #include <string>
 #include <utility>
-
-enum class BLSScheme : uint8_t;
 
 namespace llmq
 {
@@ -149,10 +148,9 @@ bool CFinalCommitment::Verify(const llmq::UtilParameters& util_params, const std
         return false;
     }
 
-    const uint16_t expected_nversion{
-        CFinalCommitment::GetVersion(IsQuorumRotationEnabled(util_params.m_chainman.GetConsensus(), llmq_params,
-                                                             util_params.m_base_index),
-                                     BLSSchemeAfter(util_params.m_base_index, util_params.m_chainman.GetConsensus()))};
+    const uint16_t expected_nversion{CFinalCommitment::GetVersion(
+        llmqType, IsQuorumRotationEnabled(util_params.m_chainman.GetConsensus(), llmq_params, util_params.m_base_index),
+        BLSSchemeAfter(util_params.m_base_index, util_params.m_chainman.GetConsensus()))};
     if (nVersion == 0 || nVersion != expected_nversion) {
         LogPrint(BCLog::LLMQ, "CFinalCommitment -- q[%s] invalid nVersion=%d expected=%d\n", quorumHash.ToString(), nVersion, expected_nversion);
         return false;
@@ -227,9 +225,16 @@ bool CFinalCommitment::Verify(const llmq::UtilParameters& util_params, const std
     return true;
 }
 
-bool CFinalCommitment::VerifyNull(const Consensus::LLMQParams& llmq_params) const
+bool CFinalCommitment::VerifyNull(const Consensus::LLMQParams& llmq_params, const bool rotation_enabled) const
 {
     if (!IsNull() || !VerifySizes(llmq_params)) {
+        return false;
+    }
+    // A type on BLS24-509 has its own versions, for null commitments too
+    if (Consensus::CurveOf(llmqType) == Consensus::LLMQCurve::BLS24_509 &&
+        (!HasKnownVersion() || IsIndexed() != rotation_enabled)) {
+        LogPrint(BCLog::LLMQ, "CFinalCommitment -- q[%s] invalid nVersion=%d of a null commitment\n",
+                 quorumHash.ToString(), nVersion);
         return false;
     }
 
@@ -295,7 +300,8 @@ bool CheckLLMQCommitment(const llmq::UtilParameters& util_params, const CFinalCo
     }
 
     if (qcTx.commitment.IsNull()) {
-        if (!qcTx.commitment.VerifyNull(*llmq_params_opt)) {
+        if (!qcTx.commitment.VerifyNull(*llmq_params_opt, IsQuorumRotationEnabled(util_params.m_chainman.GetConsensus(),
+                                                                                  *llmq_params_opt, pQuorumBaseBlockIndex))) {
             LogPrint(BCLog::LLMQ, "CFinalCommitment -- h[%d] invalid qcTx.commitment[%s] VerifyNull failed\n",
                      util_params.m_base_index->nHeight, qcTx.commitment.quorumHash.ToString());
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-qc-invalid-null");
