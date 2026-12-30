@@ -120,6 +120,7 @@ BASE_SCRIPTS = [
     'feature_llmq_chainlocks.py', # NOTE: needs dash_hash to pass
     'feature_llmq_chainlocks_automatic.py', # NOTE: needs dash_hash to pass
     'feature_quorum_proof_chain.py',
+    'feature_masternode_bls24_key.py',
     'feature_masternode_payout_shares.py',
     'feature_masternode_shares.py',
     'feature_llmq_signing.py --spork21', # NOTE: needs dash_hash to pass

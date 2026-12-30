@@ -121,6 +121,7 @@ const std::vector<std::string> RPC_COMMANDS_SAFE_FOR_FUZZING{
     "bls",
     "bls fromsecret",
     "bls generate",
+    "bls generate_bls24",
     "clearbanned",
     "cleardiscouraged",
     "combinepsbt",

@@ -1218,6 +1218,10 @@ class MasternodeInfo:
     operator_reward: int = 0
     pubKeyOperator: str = ""
     keyOperator: str = ""
+    # Set for a masternode of provider transaction version 4
+    keyOperatorBls24: str = ""
+    # Its public key with proof of possession
+    operatorKeyBls24: str = ""
     collateral_address: str = ""
     collateral_txid: str = ""
     collateral_vout: int = 0
@@ -1255,6 +1259,11 @@ class MasternodeInfo:
         bls_ret = node.bls('generate', True) if self.legacy else node.bls('generate')
         self.pubKeyOperator = bls_ret['public']
         self.keyOperator = bls_ret['secret']
+
+    def generate_bls24_key(self, node: TestNode):
+        bls_ret = node.bls('generate_bls24')
+        self.keyOperatorBls24 = bls_ret['secret']
+        self.operatorKeyBls24 = bls_ret['operatorKeyBls24']
 
     def register_fund_miniwallet(self, node: TestNode, wallet: MiniWallet, port: int, operator_reward: int = 0,
                                  platform_node_id: str = "", addrs_platform_p2p: int = 0, addrs_platform_https: int = 0) -> str:
@@ -1373,6 +1382,12 @@ class MasternodeInfo:
             command = "register_legacy" if self.legacy else "register"
             args = args + [address_funds, submit] # type: ignore
 
+        # Not listed where it never activates
+        if node.getdeploymentinfo()['deployments'].get('pqai', {}).get('active'):
+            if not self.keyOperatorBls24:
+                self.generate_bls24_key(node)
+            args.append(self.operatorKeyBls24)
+
         if use_assert:
             assert_raises_rpc_error(expected_assert_code, expected_assert_msg, node.protx, command, *args)
             return None
@@ -1420,6 +1435,12 @@ class MasternodeInfo:
             command = "register_fund_legacy" if self.legacy else "register_fund"
             args = args + [address_funds, submit] # type: ignore
 
+        # Not listed where it never activates
+        if node.getdeploymentinfo()['deployments'].get('pqai', {}).get('active'):
+            if not self.keyOperatorBls24:
+                self.generate_bls24_key(node)
+            args.append(self.operatorKeyBls24)
+
         if use_assert:
             assert_raises_rpc_error(expected_assert_code, expected_assert_msg, node.protx, command, *args)
             return None
@@ -1452,7 +1473,7 @@ class MasternodeInfo:
         command = 'revoke'
         args = [
             self.proTxHash,
-            self.keyOperator,
+            self.keyOperatorBls24 or self.keyOperator,
             reason,
         ]
 
@@ -1474,7 +1495,8 @@ class MasternodeInfo:
 
     def update_registrar(self, node: TestNode, submit: bool, pubKeyOperator: Optional[str] = None, votingAddr: Optional[str] = None,
                          rewards_address: Optional[str] = None, payouts: Optional[List[dict]] = None, fundsAddr: Optional[str] = None,
-                         expected_assert_code: Optional[int] = None, expected_assert_msg: Optional[str] = None) -> Optional[str]:
+                         operatorKeyBls24: Optional[str] = None, expected_assert_code: Optional[int] = None,
+                         expected_assert_msg: Optional[str] = None) -> Optional[str]:
         if (expected_assert_code and not expected_assert_msg) or (not expected_assert_code and expected_assert_msg):
             raise AssertionError("Intending to use assert_raises_rpc_error() but didn't specify code and message")
 
@@ -1503,6 +1525,8 @@ class MasternodeInfo:
             args = args + [fundsAddr, submit] # type: ignore
         elif submit is not True:
             raise AssertionError("Cannot withhold transaction if relying on fundsAddr fallback behavior")
+        if operatorKeyBls24 is not None:
+            args = args + (["", True] if fundsAddr is None else []) + [operatorKeyBls24] # type: ignore
 
         if use_assert:
             assert_raises_rpc_error(expected_assert_code, expected_assert_msg, node.protx, command, *args)
@@ -1516,8 +1540,8 @@ class MasternodeInfo:
 
     def update_service(self, node: TestNode, submit: bool, addrs_core_p2p: Union[str, List[str], None] = None, platform_node_id: Optional[str] = None,
                        addrs_platform_p2p: Union[int, str, List[str], None] = None, addrs_platform_https: Union[int, str, List[str], None] = None,
-                       address_operator: Optional[str] = None, fundsAddr: Optional[str] = None, expected_assert_code: Optional[int] = None,
-                       expected_assert_msg: Optional[str] = None) -> Optional[str]:
+                       address_operator: Optional[str] = None, fundsAddr: Optional[str] = None, newOperatorKeyBls24: Optional[str] = None,
+                       expected_assert_code: Optional[int] = None, expected_assert_msg: Optional[str] = None) -> Optional[str]:
         self.validate_inputs(platform_node_id, addrs_platform_p2p, addrs_platform_https, expected_assert_code, expected_assert_msg)
 
         # Update commands should be run from the appropriate MasternodeInfo instance, we do not allow overriding some values for this reason
@@ -1538,7 +1562,7 @@ class MasternodeInfo:
         args = [
             self.proTxHash,
             [f'127.0.0.1:{self.nodePort}'] if addrs_core_p2p is None else addrs_core_p2p,
-            self.keyOperator,
+            self.keyOperatorBls24 or self.keyOperator,
         ]
         address_funds = fundsAddr or self.fundsAddr
         address_operator = address_operator or ""
@@ -1550,6 +1574,8 @@ class MasternodeInfo:
         else:
             command = "update_service"
             args = args + [address_operator, address_funds, submit] # type: ignore
+        if newOperatorKeyBls24 is not None:
+            args.append(newOperatorKeyBls24)
 
         if use_assert:
             assert_raises_rpc_error(expected_assert_code, expected_assert_msg, node.protx, command, *args)

@@ -7,6 +7,7 @@
 
 #include <addresstype.h>
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <consensus/amount.h>
 #include <evo/dmn_types.h>
 #include <primitives/transaction.h>
@@ -95,12 +96,23 @@ struct ExistingProviderCollateral {
 
 using ProviderCollateral = std::variant<FundProviderCollateral, ExistingProviderCollateral>;
 
+//! An operator's BLS24-509 key with its proof of possession, as its holder hands it to whoever registers it
+struct ProviderProvenKey {
+    bls24::EncodedPublicKey key;
+    bls24::EncodedSignature proof;
+};
+
+//! The BLS24-509 key of a masternode that has one, the BLS12-381 key of any other
+using ProviderOperatorSecret = std::variant<CBLSSecretKey, bls24::SecretKeyPtr>;
+
 struct ProviderRegistrationRequest {
     MnType type{MnType::Regular};
     ProviderCollateral collateral;
     ProviderNetInfo net_info;
     CKeyID owner_key;
     CBLSPublicKey operator_key;
+    //! Required from provider transaction version 4
+    std::optional<ProviderProvenKey> operator_key_bls24;
     CKeyID voting_key;
     uint16_t operator_reward{0};
     std::vector<ProviderPayout> payouts;
@@ -116,7 +128,9 @@ struct ProviderUpdateServiceRequest {
     MnType type{MnType::Regular};
     uint256 pro_tx_hash;
     ProviderNetInfo net_info;
-    CBLSSecretKey operator_key;
+    ProviderOperatorSecret operator_key;
+    //! Gives the masternode this first BLS24-509 key
+    bls24::SecretKeyPtr new_operator_key_bls24;
     std::optional<uint160> platform_node_id;
     std::optional<CTxDestination> operator_payout;
     std::optional<CTxDestination> fee_source;
@@ -126,6 +140,8 @@ struct ProviderUpdateServiceRequest {
 struct ProviderUpdateRegistrarRequest {
     uint256 pro_tx_hash;
     std::optional<CBLSPublicKey> operator_key;
+    //! Required with another operator_key from provider transaction version 4. Unset keeps the current value
+    std::optional<ProviderProvenKey> operator_key_bls24;
     std::optional<CKeyID> voting_key;
     std::optional<std::vector<ProviderPayout>> payouts;
     //! Whether payouts use the version-3 extended representation, even if there is only one.
@@ -137,7 +153,7 @@ struct ProviderUpdateRegistrarRequest {
 
 struct ProviderRevokeRequest {
     uint256 pro_tx_hash;
-    CBLSSecretKey operator_key;
+    ProviderOperatorSecret operator_key;
     uint16_t reason{0};
     std::optional<CTxDestination> fee_source;
     bool submit{true};
@@ -162,6 +178,8 @@ struct SharedRegistrationRequest {
     //! Required for an EvoNode
     std::optional<uint160> platform_node_id;
     CBLSPublicKey operator_key;
+    //! As in ProviderRegistrationRequest
+    std::optional<ProviderProvenKey> operator_key_bls24;
     CKeyID voting_key;
     uint16_t operator_reward{0};
     uint32_t early_period_blocks{0};
@@ -244,6 +262,7 @@ struct SharedRegistrarUpdatePrepareRequest {
     uint256 pro_tx_hash;
     //! Unset keeps the current value
     std::optional<CBLSPublicKey> operator_key;
+    std::optional<ProviderProvenKey> operator_key_bls24;
     std::optional<CKeyID> voting_key;
     CTxDestination fee_source;
 };

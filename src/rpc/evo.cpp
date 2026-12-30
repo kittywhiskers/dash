@@ -8,6 +8,7 @@
 
 #include <addresstype.h>
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <bls/scheme.h>
 #include <chain.h>
 #include <chainparams.h>
@@ -183,7 +184,24 @@ static RPCArg GetRpcArg(const std::string& strParamName)
         {"operatorKey",
             {"operatorKey", RPCArg::Type::STR, RPCArg::Optional::NO,
                 "The operator BLS private key associated with the\n"
-                "registered operator public key."}
+                "registered operator public key. For a masternode with a BLS24-509 operator key, that key."}
+        },
+        {"operatorKeyBls24",
+            {"operatorKeyBls24", RPCArg::Type::STR, RPCArg::Default{""},
+                "The operator's BLS24-509 public key followed by its proof of possession, which the operator gets as\n"
+                "\"operatorKeyBls24\" from \"bls generate_bls24\". Required for version 4 provider transactions."}
+        },
+        {"operatorKeyBls24_update",
+            {"operatorKeyBls24", RPCArg::Type::STR, RPCArg::Default{""},
+                "The operator's BLS24-509 public key followed by its proof of possession, which the operator gets as\n"
+                "\"operatorKeyBls24\" from \"bls generate_bls24\". It gives the masternode its first such key, or appoints\n"
+                "another operator. Required with a new operatorPubKey where version 4 provider transactions are active.\n"
+                "If set to an empty string, the currently active key, if any, is kept."}
+        },
+        {"newOperatorKeyBls24",
+            {"newOperatorKeyBls24", RPCArg::Type::STR, RPCArg::Default{""},
+                "The BLS24-509 private key to register as the masternode's first such key, which can't be undone: from then\n"
+                "on only this key signs what the operator sends."}
         },
         {"operatorPayoutAddress",
             {"operatorPayoutAddress", RPCArg::Type::STR, RPCArg::Default{""},
@@ -364,7 +382,23 @@ static CBLSSecretKey ParseBLSSecretKey(const std::string& hexKey, const std::str
     return secKey;
 }
 
+//! nullptr if the text is not the hex of one
+static bls24::SecretKeyPtr ParseBls24SecretKey(const std::string& hex)
+{
+    auto bytes{ParseHex(hex)};
+    auto key{IsHex(hex) ? bls24::SecretKeyFromBytes(bytes) : nullptr};
+    memory_cleanse(bytes.data(), bytes.size());
+    return key;
+}
+
 #ifdef ENABLE_WALLET
+//! The keys of the two curves differ in size
+static interfaces::ProviderOperatorSecret ParseOperatorSecret(const std::string& hex)
+{
+    if (auto key{ParseBls24SecretKey(hex)}) return key;
+    return ParseBLSSecretKey(hex, "operatorKey");
+}
+
 // The shared-masternode helpers and RPCs below all feed into wallet-gated signing (protx
 // shared_sign / shared_dissolve), so they are only compiled with wallet support.
 
@@ -454,6 +488,22 @@ static CBLSPublicKey ParseBLSPubKey(const std::string& hexKey, const std::string
         throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("%s must be a valid BLS public key, not %s", paramName, hexKey));
     }
     return pubKey;
+}
+
+static std::optional<interfaces::ProviderProvenKey> ParseOperatorKeyBls24(const UniValue& value)
+{
+    if (value.isNull() || value.get_str().empty()) return std::nullopt;
+    const std::string& hex{value.get_str()};
+    constexpr size_t KEY_HEX_SIZE{2 * bls24::EncodedPublicKey::SerSize};
+    interfaces::ProviderProvenKey ret;
+    if (hex.size() > KEY_HEX_SIZE) {
+        ret.key = bls24::EncodedPublicKey::FromHex(hex.substr(0, KEY_HEX_SIZE)).value_or(bls24::EncodedPublicKey{});
+        ret.proof = bls24::EncodedSignature::FromHex(hex.substr(KEY_HEX_SIZE)).value_or(bls24::EncodedSignature{});
+    }
+    if (!ret.key.IsValid() || !ret.proof.IsValid()) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "operatorKeyBls24 must be a BLS24-509 public key and its proof of possession");
+    }
+    return ret;
 }
 
 static std::vector<interfaces::ProviderPayout> ParsePayouts(const UniValue& value, const std::string& paramName)
@@ -674,6 +724,7 @@ static RPCHelpMan protx_register_fund_wrapper(const bool legacy)
             GetRpcArg("payoutAddress_register"),
             GetRpcArg("fundAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("operatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -725,6 +776,7 @@ static RPCHelpMan protx_register_wrapper(bool legacy)
             GetRpcArg("payoutAddress_register"),
             GetRpcArg("feeSourceAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("operatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -776,6 +828,7 @@ static RPCHelpMan protx_register_prepare_wrapper(const bool legacy)
             GetRpcArg("operatorReward"),
             GetRpcArg("payoutAddress_register"),
             GetRpcArg("feeSourceAddress"),
+            GetRpcArg("operatorKeyBls24"),
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "",
@@ -831,6 +884,7 @@ static RPCHelpMan protx_register_fund_evo()
             GetRpcArg("platformHTTPSAddrs"),
             GetRpcArg("fundAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("operatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -870,6 +924,7 @@ static RPCHelpMan protx_register_evo()
             GetRpcArg("platformHTTPSAddrs"),
             GetRpcArg("feeSourceAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("operatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -907,6 +962,7 @@ static RPCHelpMan protx_register_prepare_evo()
             GetRpcArg("platformP2PAddrs"),
             GetRpcArg("platformHTTPSAddrs"),
             GetRpcArg("feeSourceAddress"),
+            GetRpcArg("operatorKeyBls24"),
         },
         RPCResult{
             RPCResult::Type::OBJ, "", "", {
@@ -995,6 +1051,9 @@ static UniValue protx_register_common_wrapper(const JSONRPCRequest& request,
         typed_request.submit = ParseBoolV(request.params[paramIdx + 7], "submit");
     }
 
+    typed_request.operator_key_bls24 = ParseOperatorKeyBls24(
+        request.params[paramIdx + (action == ProTxRegisterAction::Prepare ? 7 : 8)]);
+
     auto wallet_interface{MakeWalletInterface(node, pwallet)};
     if (action == ProTxRegisterAction::Prepare) {
         const auto prepared{UnwrapOrThrow(evo::provider::PrepareRegistration(node, *wallet_interface, typed_request))};
@@ -1058,6 +1117,7 @@ static RPCHelpMan protx_update_service()
             GetRpcArg("operatorPayoutAddress"),
             GetRpcArg("feeSourceAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("newOperatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -1094,6 +1154,7 @@ static RPCHelpMan protx_update_service_evo()
             GetRpcArg("operatorPayoutAddress"),
             GetRpcArg("feeSourceAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("newOperatorKeyBls24"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true",
@@ -1121,7 +1182,7 @@ static UniValue protx_update_service_common_wrapper(const JSONRPCRequest& reques
     typed_request.type = mnType;
     typed_request.pro_tx_hash = ParseHashV(request.params[0], "proTxHash");
     typed_request.net_info.core_p2p = ParseCoreNetInfo(request.params[1], /*optional=*/false);
-    typed_request.operator_key = ParseBLSSecretKey(request.params[2].get_str(), "operatorKey");
+    typed_request.operator_key = ParseOperatorSecret(request.params[2].get_str());
 
     size_t paramIdx{3};
     if (mnType == MnType::Evo) {
@@ -1145,6 +1206,14 @@ static UniValue protx_update_service_common_wrapper(const JSONRPCRequest& reques
     typed_request.fee_source = ParseFeeSource(request.params[paramIdx + 1]);
     if (!request.params[paramIdx + 2].isNull()) {
         typed_request.submit = ParseBoolV(request.params[paramIdx + 2], "submit");
+    }
+
+    if (const UniValue& new_key{request.params[paramIdx + 3]}; !new_key.isNull() && !new_key.get_str().empty()) {
+        auto key{ParseBls24SecretKey(new_key.get_str())};
+        if (!key) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "newOperatorKeyBls24 must be a valid BLS24-509 secret key");
+        }
+        typed_request.new_operator_key_bls24 = std::move(key);
     }
 
     auto wallet_interface{MakeWalletInterface(node, wallet)};
@@ -1173,6 +1242,7 @@ static RPCHelpMan protx_update_registrar_wrapper(const bool specific_legacy_bls_
             GetRpcArg("payoutAddress_update"),
             GetRpcArg("feeSourceAddress"),
             GetRpcArg("submit"),
+            GetRpcArg("operatorKeyBls24_update"),
         },
         {
             RPCResult{"if \"submit\" is not set or set to true", RPCResult::Type::STR_HEX, "txid", "The transaction id"},
@@ -1213,6 +1283,8 @@ static RPCHelpMan protx_update_registrar_wrapper(const bool specific_legacy_bls_
             if (!request.params[5].isNull()) {
                 typed_request.submit = ParseBoolV(request.params[5], "submit");
             }
+
+            typed_request.operator_key_bls24 = ParseOperatorKeyBls24(request.params[6]);
 
             auto wallet_interface{MakeWalletInterface(node, wallet)};
             return SubmissionToString(
@@ -1263,7 +1335,7 @@ static RPCHelpMan protx_revoke()
 
             interfaces::ProviderRevokeRequest typed_request;
             typed_request.pro_tx_hash = ParseHashV(request.params[0], "proTxHash");
-            typed_request.operator_key = ParseBLSSecretKey(request.params[1].get_str(), "operatorKey");
+            typed_request.operator_key = ParseOperatorSecret(request.params[1].get_str());
             if (!request.params[2].isNull()) {
                 const int32_t nReason{request.params[2].getInt<int>()};
                 if (nReason < 0 || nReason > CProUpRevTx::REASON_LAST) {
@@ -1485,6 +1557,7 @@ static RPCHelpMan protx_shared_update_registrar_prepare()
             {"operatorPubKey", RPCArg::Type::STR, RPCArg::Optional::NO, "The new operator BLS public key, or an empty string to keep the current key."},
             {"votingAddress", RPCArg::Type::STR, RPCArg::Optional::NO, "The new voting address, or an empty string to keep the current address."},
             {"feeSourceAddress", RPCArg::Type::STR, RPCArg::Optional::NO, "Wallet address to pay the transaction fee from."},
+            GetRpcArg("operatorKeyBls24_update"),
         },
         RPCResult{RPCResult::Type::OBJ, "", "",
         {
@@ -1510,6 +1583,8 @@ static RPCHelpMan protx_shared_update_registrar_prepare()
         typed_request.voting_key = ParsePubKeyIDFromAddress(request.params[2].get_str(), "voting address");
     }
     typed_request.fee_source = ParseRequiredFeeSource(request.params[3]);
+
+    typed_request.operator_key_bls24 = ParseOperatorKeyBls24(request.params[4]);
 
     auto wallet_interface{MakeWalletInterface(node, pwallet)};
     const auto prepared{
@@ -2283,6 +2358,7 @@ static RPCHelpMan protx_shared_register_prepare_wrapper(const MnType mn_type)
             },
             RPCArgOptions{.skip_type_check = true}});
     }
+    args.push_back(GetRpcArg("operatorKeyBls24"));
     const std::string example_args{"\"fundingTx\" \"[...]\" \"1.2.3.4:1234\" \"operatorPubKey\" \"" + EXAMPLE_ADDRESS[1] +
                                    "\" 0 10000 5000000000"};
     return RPCHelpMan{evo ? "protx shared_register_prepare_evo" : "protx shared_register_prepare",
@@ -2357,6 +2433,7 @@ static RPCHelpMan protx_shared_register_prepare_wrapper(const MnType mn_type)
         typed_request.net_info.platform_https = ParsePlatformNetInfo(request.params[10], "platformHTTPSAddrs",
                                                                      /*extended_addresses=*/true);
     }
+    typed_request.operator_key_bls24 = ParseOperatorKeyBls24(request.params[mn_type == MnType::Evo ? 11 : 8]);
 
     const auto prepared{UnwrapOrThrow(evo::provider::PrepareSharedRegistration(node, typed_request))};
     UniValue ret(UniValue::VOBJ);
@@ -2500,6 +2577,43 @@ static RPCHelpMan bls_generate()
             ret.pushKV("public", sk.GetPublicKey().ToString(legacy ? BLSScheme::Legacy : BLSScheme::Basic));
             std::string bls_scheme_str = legacy ? "legacy" : "basic";
             ret.pushKV("scheme", bls_scheme_str);
+            return ret;
+        },
+    };
+}
+
+static RPCHelpMan bls_generate_bls24()
+{
+    return RPCHelpMan{
+        "bls generate_bls24",
+        "\nReturns an operator's BLS24-509 key pair with its proof of possession, for version 4 provider transactions.\n",
+        {
+            {"secret", RPCArg::Type::STR_HEX, RPCArg::Default{""}, "The secret key to return these of. A new one if empty."},
+        },
+        RPCResult{RPCResult::Type::OBJ, "", "",
+                  {
+                      {RPCResult::Type::STR_HEX, "secret", "BLS24-509 secret key, for -masternodebls24privkey"},
+                      {RPCResult::Type::STR_HEX, "public", "BLS24-509 public key"},
+                      {RPCResult::Type::STR_HEX, "proof", "Proof of possession of the secret key"},
+                      {RPCResult::Type::STR_HEX, "operatorKeyBls24",
+                       "The public key followed by the proof, to be handed to whoever registers the masternode"},
+                  }},
+        RPCExamples{HelpExampleCli("bls generate_bls24", "")},
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue {
+            const bool generate{request.params[0].isNull() || request.params[0].get_str().empty()};
+            const auto key{generate ? bls24::MakeSecretKeyPtr(dashpay::pkc::Bls24SecretKey::generate())
+                                    : ParseBls24SecretKey(request.params[0].get_str())};
+            if (!generate && !key) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "secret must be a valid BLS24-509 secret key");
+            }
+            CHECK_NONFATAL(key != nullptr);
+            const std::string pubkey{bls24::EncodedPublicKey{key->public_key()}.ToString()};
+            const std::string proof{bls24::EncodedSignature{key->prove_possession()}.ToString()};
+            UniValue ret(UniValue::VOBJ);
+            ret.pushKV("secret", HexStr(key->as_bytes()));
+            ret.pushKV("public", pubkey);
+            ret.pushKV("proof", proof);
+            ret.pushKV("operatorKeyBls24", pubkey + proof);
             return ret;
         },
     };
@@ -2697,7 +2811,8 @@ static RPCHelpMan bls_help()
         "To get help on individual commands, use \"help bls command\".\n"
         "\nAvailable commands:\n"
         "  generate          - Create a BLS secret/public key pair\n"
-        "  fromsecret        - Parse a BLS secret key and return the secret/public key pair\n",
+        "  fromsecret        - Parse a BLS secret key and return the secret/public key pair\n"
+        "  generate_bls24    - Create an operator's BLS24-509 key pair with its proof of possession\n",
         {
             {"command", RPCArg::Type::STR, RPCArg::Optional::NO, "The command to execute"},
         },
@@ -2751,6 +2866,7 @@ void RegisterEvoRPCCommands(CRPCTable& t)
     static const CRPCCommand commands[]{
         {"evo", &bls_help},
         {"evo", &bls_generate},
+        {"evo", &bls_generate_bls24},
         {"evo", &bls_fromsecret},
         {"evo", &protx_help},
         {"evo", &protx_diff},

@@ -6,6 +6,7 @@
 
 #include <addresstype.h>
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <chain.h>
 #include <coins.h>
 #include <consensus/amount.h>
@@ -72,6 +73,8 @@ using interfaces::PreparedSharedRegistration;
 using interfaces::ProviderNetInfo;
 using interfaces::ProviderPayout;
 using interfaces::ProviderPlatformEndpoints;
+using interfaces::ProviderOperatorSecret;
+using interfaces::ProviderProvenKey;
 using interfaces::ProviderRegistrationRequest;
 using interfaces::ProviderRevokeRequest;
 using interfaces::ProviderTxError;
@@ -120,6 +123,28 @@ uint16_t CurrentProviderTxVersion(node::NodeContext& node, std::optional<bool> b
     auto& chainman{*Assert(node.chainman)};
     LOCK(::cs_main);
     return DeploymentToProtxVersion(chainman.ActiveChain().Tip(), chainman, basic_override);
+}
+
+//! The version of an update: a masternode with a BLS24-509 key takes no other than the current one, and one without
+//! is raised to it only by an update that sets the key
+uint16_t UpdateVersion(uint16_t current_version, uint16_t state_version, bool sets_key)
+{
+    return state_version >= ProTxVersion::BLS24 || sets_key ? current_version
+                                                            : std::min<uint16_t>(current_version, ProTxVersion::ExtAddr);
+}
+
+ProvenOperatorKey ToOperatorKey(const ProviderProvenKey& key) { return {key.key, key.proof}; }
+
+std::optional<ProviderTxError> CheckOperatorKeyBls24(const std::optional<ProviderProvenKey>& key, uint16_t version)
+{
+    if (!key) return std::nullopt;
+    if (version < ProTxVersion::BLS24) {
+        return Error(ProviderTxErrorCode::INVALID_PARAMETER, "a BLS24-509 operator key requires provider transaction version 4");
+    }
+    if (!ToOperatorKey(*key).IsProven()) {
+        return Error(ProviderTxErrorCode::INVALID_PARAMETER, "the BLS24-509 operator key does not match its proof of possession");
+    }
+    return std::nullopt;
 }
 
 bool EvoSharesActive(node::NodeContext& node)
@@ -381,11 +406,49 @@ std::optional<ProviderTxError> RequireV19ForOperatorSignature(const ChainSnapsho
     return std::nullopt;
 }
 
+bool IsValidSecret(const ProviderOperatorSecret& secret)
+{
+    if (const auto* key{std::get_if<bls24::SecretKeyPtr>(&secret)}) return *key != nullptr;
+    return std::get<CBLSSecretKey>(secret).IsValid();
+}
+
+bls24::EncodedSignature SignBls24(const dashpay::pkc::Bls24SecretKey& key, const uint256& hash)
+{
+    return key.sign_digest(bls24::DigestOf(hash));
+}
+
+//! The secret's kind must be the one the payload's version takes, see CheckOperatorSecret
 template <typename Payload>
-void SignPayload(const CMutableTransaction& tx, Payload& payload, const CBLSSecretKey& key)
+void SignPayload(const CMutableTransaction& tx, Payload& payload, const ProviderOperatorSecret& secret)
 {
     UpdateInputsHash(tx, payload);
-    payload.sig = key.Sign(::SerializeSigHash(payload));
+    const uint256 hash{::SerializeSigHash(payload)};
+    if (const auto* key{std::get_if<bls24::SecretKeyPtr>(&secret)}) {
+        payload.sigBls24 = SignBls24(**key, hash);
+    } else {
+        payload.sig = std::get<CBLSSecretKey>(secret).Sign(hash);
+    }
+}
+
+void SignPayload(const CMutableTransaction& tx, CProUpServTx& payload, const ProviderUpdateServiceRequest& request)
+{
+    SignPayload(tx, payload, request.operator_key);
+    if (request.new_operator_key_bls24) {
+        payload.sigBls24 = SignBls24(*request.new_operator_key_bls24, ::SerializeSigHash(payload));
+    }
+}
+
+std::optional<ProviderTxError> CheckOperatorSecret(const ProviderOperatorSecret& secret, const CDeterministicMNState& dmn_state)
+{
+    const auto* key_bls24{std::get_if<bls24::SecretKeyPtr>(&secret)};
+    const bool is_bls24{dmn_state.nVersion >= ProTxVersion::BLS24};
+    if (is_bls24 != (key_bls24 != nullptr) ||
+        (is_bls24 ? bls24::EncodedPublicKey{(*key_bls24)->public_key()} != dmn_state.pubKeyOperatorBls24
+                  : std::get<CBLSSecretKey>(secret).GetPublicKey() != dmn_state.pubKeyOperator.Get())) {
+        return Error(ProviderTxErrorCode::INVALID_PARAMETER,
+                     strprintf("the operator key does not belong to the registered %spublic key", is_bls24 ? "BLS24-509 " : ""));
+    }
+    return std::nullopt;
 }
 
 using MutableTxResult = std::variant<CMutableTransaction, ProviderTxError>;
@@ -570,6 +633,13 @@ RegistrationResult BuildRegistration(node::NodeContext& node, Wallet& wallet,
     payload.keyIDOwner = request.owner_key;
     payload.keyIDVoting = request.voting_key.IsNull() ? request.owner_key : request.voting_key;
     payload.pubKeyOperator.Set(request.operator_key);
+    if (auto error{CheckOperatorKeyBls24(request.operator_key_bls24, payload.nVersion)}) return *error;
+    if (request.operator_key_bls24) {
+        payload.operatorKeyBls24 = ToOperatorKey(*request.operator_key_bls24);
+    } else if (payload.nVersion >= ProTxVersion::BLS24) {
+        return Error(ProviderTxErrorCode::INVALID_PARAMETER,
+                     "provider transactions of version 4 need the operator's BLS24-509 key with its proof of possession");
+    }
     payload.nOperatorReward = request.operator_reward;
 
     auto payouts_result{BuildPayouts(request.payouts)};
@@ -882,7 +952,7 @@ std::optional<ProviderTxError> ValidateNetInfo(const ProviderNetInfo& net_info, 
     if (!IsValidMnType(type)) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "invalid masternode type");
     }
-    if (version < ProTxVersion::LegacyBLS || version > ProTxVersion::ExtAddr) {
+    if (version < ProTxVersion::LegacyBLS || version > ProTxVersion::BLS24) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "invalid provider transaction version");
     }
 
@@ -972,7 +1042,7 @@ ProviderTxResult<ProviderTxSubmission> UpdateService(node::NodeContext& node, Wa
     if (!IsValidMnType(request.type)) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "invalid masternode type");
     }
-    if (!request.operator_key.IsValid()) {
+    if (!IsValidSecret(request.operator_key)) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "operatorKey must be a valid BLS secret key");
     }
     if (auto error{CheckDestination(request.operator_payout, "operator payout")}) return *error;
@@ -990,15 +1060,19 @@ ProviderTxResult<ProviderTxSubmission> UpdateService(node::NodeContext& node, Wa
                      strprintf("masternode with proTxHash %s is not a %s", request.pro_tx_hash.ToString(),
                                GetMnType(request.type).description));
     }
-    if (request.operator_key.GetPublicKey() != dmn->pdmnState->pubKeyOperator.Get()) {
-        return Error(ProviderTxErrorCode::INVALID_PARAMETER,
-                     "the operator key does not belong to the registered public key");
-    }
+    if (auto error{CheckOperatorSecret(request.operator_key, *dmn->pdmnState)}) return *error;
 
     CProUpServTx payload;
     payload.proTxHash = request.pro_tx_hash;
     payload.nType = request.type;
-    payload.nVersion = chain_snapshot.provider_tx_version;
+    payload.nVersion = UpdateVersion(chain_snapshot.provider_tx_version, dmn->pdmnState->nVersion,
+                                     request.new_operator_key_bls24 != nullptr);
+    if (request.new_operator_key_bls24) {
+        const ProviderProvenKey key{request.new_operator_key_bls24->public_key(),
+                                    request.new_operator_key_bls24->prove_possession()};
+        if (auto error{CheckOperatorKeyBls24(key, payload.nVersion)}) return *error;
+        payload.operatorKeyBls24 = ToOperatorKey(key);
+    }
     payload.netInfo = NetInfoInterface::MakeNetInfo(payload.nVersion);
     if (auto error{ApplyNetInfo(payload, request.net_info, request.type == MnType::Evo, /*optional=*/false,
                                 Assert(node.chainman)->GetConsensus())}) {
@@ -1027,7 +1101,7 @@ ProviderTxResult<ProviderTxSubmission> UpdateService(node::NodeContext& node, Wa
     auto funded_result{Fund(wallet, std::move(tx), payload, fund_destination)};
     if (const auto* error{std::get_if<ProviderTxError>(&funded_result)}) return *error;
     tx = std::get<CMutableTransaction>(std::move(funded_result));
-    SignPayload(tx, payload, request.operator_key);
+    SignPayload(tx, payload, request);
     SetTxPayload(tx, payload);
     return Finish(node, wallet, tx, request.submit);
 }
@@ -1050,7 +1124,10 @@ ProviderTxResult<ProviderTxSubmission> UpdateRegistrar(node::NodeContext& node, 
     }
 
     CProUpRegTx payload;
-    payload.nVersion = chain_snapshot.provider_tx_version;
+    payload.nVersion = UpdateVersion(chain_snapshot.provider_tx_version, dmn->pdmnState->nVersion,
+                                     request.operator_key_bls24.has_value());
+    if (auto error{CheckOperatorKeyBls24(request.operator_key_bls24, payload.nVersion)}) return *error;
+    if (request.operator_key_bls24) payload.operatorKeyBls24 = ToOperatorKey(*request.operator_key_bls24);
     payload.proTxHash = request.pro_tx_hash;
     payload.keyIDVoting = request.voting_key.value_or(dmn->pdmnState->keyIDVoting);
 
@@ -1058,7 +1135,7 @@ ProviderTxResult<ProviderTxSubmission> UpdateRegistrar(node::NodeContext& node, 
     // EvoNode that has addresses. Keep its own version unless this update rotates the operator key,
     // which clears the addresses.
     const bool keeps_operator_key{!request.operator_key || *request.operator_key == dmn->pdmnState->pubKeyOperator.Get()};
-    const bool keep_evo_version{dmn->nType == MnType::Evo && keeps_operator_key &&
+    const bool keep_evo_version{dmn->nType == MnType::Evo && keeps_operator_key && !request.operator_key_bls24 &&
                                 !dmn->pdmnState->netInfo->IsEmpty() && dmn->pdmnState->nVersion < payload.nVersion &&
                                 dmn->pdmnState->nVersion < ProTxVersion::ExtAddr};
     if (keep_evo_version) {
@@ -1118,7 +1195,7 @@ ProviderTxResult<ProviderTxSubmission> UpdateRegistrar(node::NodeContext& node, 
 
 ProviderTxResult<ProviderTxSubmission> Revoke(node::NodeContext& node, Wallet& wallet, const ProviderRevokeRequest& request)
 {
-    if (!request.operator_key.IsValid()) {
+    if (!IsValidSecret(request.operator_key)) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "operatorKey must be a valid BLS secret key");
     }
     if (request.reason > CProUpRevTx::REASON_LAST) {
@@ -1134,14 +1211,11 @@ ProviderTxResult<ProviderTxSubmission> Revoke(node::NodeContext& node, Wallet& w
         return Error(ProviderTxErrorCode::INVALID_PARAMETER,
                      strprintf("masternode %s not found", request.pro_tx_hash.ToString()));
     }
-    if (request.operator_key.GetPublicKey() != dmn->pdmnState->pubKeyOperator.Get()) {
-        return Error(ProviderTxErrorCode::INVALID_PARAMETER,
-                     "the operator key does not belong to the registered public key");
-    }
+    if (auto error{CheckOperatorSecret(request.operator_key, *dmn->pdmnState)}) return *error;
 
     CProUpRevTx payload;
     payload.proTxHash = request.pro_tx_hash;
-    payload.nVersion = chain_snapshot.provider_tx_version;
+    payload.nVersion = UpdateVersion(chain_snapshot.provider_tx_version, dmn->pdmnState->nVersion, /*sets_key=*/false);
     payload.nReason = request.reason;
 
     CTxDestination fund_destination;
@@ -1219,6 +1293,13 @@ ProviderTxResult<PreparedSharedRegistration> PrepareSharedRegistration(node::Nod
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "operator BLS address must be a valid BLS public key");
     }
     payload.pubKeyOperator.Set(request.operator_key);
+    if (auto error{CheckOperatorKeyBls24(request.operator_key_bls24, payload.nVersion)}) return *error;
+    if (request.operator_key_bls24) {
+        payload.operatorKeyBls24 = ToOperatorKey(*request.operator_key_bls24);
+    } else if (payload.nVersion >= ProTxVersion::BLS24) {
+        return Error(ProviderTxErrorCode::INVALID_PARAMETER,
+                     "provider transactions of version 4 need the operator's BLS24-509 key with its proof of possession");
+    }
     payload.keyIDVoting = request.voting_key;
     if (request.operator_reward > 10000) {
         return Error(ProviderTxErrorCode::INVALID_PARAMETER, "operatorReward must be between 0 and 10000");
@@ -1526,6 +1607,11 @@ ProviderTxResult<PreparedSharedConsent> PrepareSharedRegistrarUpdate(node::NodeC
     } else {
         payload.pubKeyOperator = dmn->pdmnState->pubKeyOperator;
     }
+    const uint16_t version{UpdateVersion(GetCapabilities(node).version, dmn->pdmnState->nVersion,
+                                         request.operator_key_bls24.has_value())};
+    if (auto error{CheckOperatorKeyBls24(request.operator_key_bls24, version)}) return *error;
+    if (version >= ProTxVersion::BLS24) payload.nVersion = CProUpSharedRegTx::BLS24_VERSION;
+    if (request.operator_key_bls24) payload.operatorKeyBls24 = ToOperatorKey(*request.operator_key_bls24);
     payload.keyIDVoting = request.voting_key.value_or(dmn->pdmnState->keyIDVoting);
     if (!IsLegacyAddressDestination(request.fee_source)) {
         return Error(ProviderTxErrorCode::INVALID_ADDRESS_OR_KEY,
