@@ -24,7 +24,7 @@
 #include <vector>
 
 namespace llmq {
-//! The DKG messages of the quorums of a curve (BLS12_381 or BLS24_509), whose keys and signatures they carry
+//! The DKG messages of the quorums of a curve (such as BLS12_381), whose keys and signatures they carry
 template <typename Curve>
 class DKGContribution
 {

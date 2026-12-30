@@ -8,7 +8,6 @@
 #include <random.h>
 
 #include <bls/bls.h>
-#include <bls/bls24.h>
 #include <crypto/aes.h>
 #include <span.h>
 #include <streams.h>
@@ -18,7 +17,6 @@
 
 #include <array>
 #include <assert.h>
-#include <string>
 
 static bool EncryptBlob(const void* in, size_t inSize, std::vector<unsigned char>& out, const void* symKey, const void* iv)
 {
@@ -44,18 +42,6 @@ static SecureVector SymmetricKey(const CBLSPublicKey& shared)
 {
     auto encoded{shared.ToBytes()};
     SecureVector key(encoded.begin(), encoded.begin() + AES256_KEYSIZE);
-    memory_cleanse(encoded.data(), encoded.size());
-    return key;
-}
-
-//! On BLS24-509 it is a hash of the encoding, whose first bytes are flag bits and the top of a coordinate that is
-//! not uniform.
-static SecureVector SymmetricKey(const CBLS24PublicKey& shared)
-{
-    auto encoded{shared.ToByteVector()};
-    uint256 hash{(HashWriter{} << std::string{"BLS24-IES"} << Span{encoded}).GetSHA256()};
-    SecureVector key(hash.begin(), hash.end());
-    memory_cleanse(hash.data(), hash.size());
     memory_cleanse(encoded.data(), encoded.size());
     return key;
 }
@@ -144,6 +130,4 @@ bool BLSIESMultiRecipientBlobs<Curve>::Decrypt(size_t idx, const typename Curve:
 }
 
 template class BLSIESEncryptedBlob<BLS12_381>;
-template class BLSIESEncryptedBlob<BLS24_509>;
 template class BLSIESMultiRecipientBlobs<BLS12_381>;
-template class BLSIESMultiRecipientBlobs<BLS24_509>;

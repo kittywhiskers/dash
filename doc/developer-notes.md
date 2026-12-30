@@ -516,16 +516,21 @@ prints or parses either encoding.
 ### BLS curves
 
 The two schemes above belong to BLS12-381, the curve of `CBLSSecretKey`,
-`CBLSPublicKey` and `CBLSSignature` (`bls/bls.h`). Keys and signatures on
-BLS24-509 have types of their own, `CBLS24SecretKey`, `CBLS24PublicKey` and
-`CBLS24Signature` (`bls/bls24.h`), so that using one curve's object with the
-other's does not compile. An object never tells its curve at run time.
+`CBLSPublicKey` and `CBLSSignature` (`bls/bls.h`). For BLS24-509 use the types of
+[dash-pkc](dependencies.md#dash-pkc) directly (`dashpay/pkc/bls24.hpp`);
+`bls/bls24.h` only serializes them. An object never tells its curve at run time.
+
+- `dashpay::pkc::Bls24Context::get()` verifies, sums keys and derives shares
+  through its caches. It aborts unless `kernel::SanityChecks()` passed before.
+- Verify many signatures with `verify_batch_digests()`, which gives the result
+  of each, and not one by one.
+- Check `verify_possession()` where a public key is registered, before it is
+  stored. The verification of aggregates, `fast_verify_aggregates_digest()`
+  included, is forgeable with keys that were not checked.
 
 Code that is the same for every curve takes the curve as a template parameter,
-`BLS12_381` or `BLS24_509`, which names the types: `BLSCurveWorker`,
-`BLSIESEncryptedBlob`, `CBLSBatchVerifier`. Where the curve follows from data,
-such as the type of a quorum, choose the instantiation once, where that data is
-read, instead of testing the curve in each function.
+such as `BLS12_381`, which names the types: `BLSCurveWorker`,
+`BLSIESEncryptedBlob`, `CBLSBatchVerifier`.
 
 ### Valgrind suppressions file
 

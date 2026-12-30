@@ -11,7 +11,6 @@ add_library(bitcoinkernel STATIC EXCLUDE_FROM_ALL
   ../batchedlogger.cpp
   ../bech32.cpp
   ../bls/bls.cpp
-  ../bls/bls24.cpp
   ../bls/legacy.cpp
   ../chain.cpp
   ../chainlock/chainlock.cpp

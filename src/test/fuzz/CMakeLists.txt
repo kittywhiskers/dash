@@ -23,7 +23,6 @@ add_executable(fuzz
   blockfilter.cpp
   blocksize.cpp
   bloom_filter.cpp
-  bls24.cpp
   bls_dkg_threshold.cpp
   bls_operations.cpp
   buffered_file.cpp

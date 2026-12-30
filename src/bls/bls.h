@@ -429,7 +429,7 @@ public:
 /**
  * The types of one curve, as the parameter of the code that is the same for every curve (bls_worker.h,
  * bls_ies.h, bls_batchverifier.h). Objects of different curves have different types, so that mixing them
- * does not compile. CBLSId belongs to no curve. The other curve is BLS24_509 (bls/bls24.h).
+ * does not compile. CBLSId belongs to no curve.
  */
 struct BLS12_381 {
     using SecretKey = CBLSSecretKey;

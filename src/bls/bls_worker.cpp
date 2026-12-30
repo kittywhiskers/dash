@@ -5,7 +5,6 @@
 #include <bls/bls_worker.h>
 
 #include <bls/bls.h>
-#include <bls/bls24.h>
 #include <ctpl_stl.h>
 #include <logging.h>
 #include <span.h>
@@ -824,7 +823,6 @@ std::set<size_t> BLSCurveWorker<Curve>::FindVerificationVectorsWithSharedCoeffic
 }
 
 template class BLSCurveWorker<BLS12_381>;
-template class BLSCurveWorker<BLS24_509>;
 
 void CBLSWorker::AsyncSign(const CBLSSecretKey& secKey, const uint256& msgHash, const CBLSWorker::SignDoneCallback& doneCallback)
 {

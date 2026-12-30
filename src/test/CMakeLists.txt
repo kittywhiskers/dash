@@ -216,6 +216,7 @@ target_link_libraries(test_bitcoin
   bitcoin_node
   bls24
   blst
+  PkgConfig::dashpkc
   leveldb
   minisketch
   secp256k1

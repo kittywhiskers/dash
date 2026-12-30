@@ -35,7 +35,6 @@ add_library(bitcoin_util STATIC EXCLUDE_FROM_ALL
   tokenpipe.cpp
   wpipe.cpp
   zstd.cpp
-  ../bls/bls24.cpp
   ../bls/bls_ies.cpp
   ../bls/bls_worker.cpp
   ../coinjoin/common.cpp
