@@ -83,6 +83,12 @@ void CSigShare::UpdateKey()
 void PushSigShareToBatchVerifier(SigShareBatchVerifier& batchVerifier, NodeId from, const CSigShare& sigShare,
                                  const QuorumSig& sig, const QuorumPubKey& pubKeyShare)
 {
+    if (!pubKeyShare.IsValid()) {
+        LogPrint(BCLog::LLMQ_SIGS, "%s -- member %d of quorum %s has no public key share, peer=%d\n", __func__,
+                 sigShare.getQuorumMember(), sigShare.getQuorumHash().ToString(), from);
+        batchVerifier.badSources.emplace(from);
+        return;
+    }
     batchVerifier.PushMessage(from, {from, sigShare.GetKey()}, sigShare.GetSignHash(), sig, pubKeyShare);
 }
 

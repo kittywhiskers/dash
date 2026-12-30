@@ -560,6 +560,13 @@ BOOST_AUTO_TEST_CASE(sig_share_batch_verifier_judges_each_sender_by_its_own_shar
         verifier.Verify();
         BOOST_CHECK(verifier.badSources == expected_bad_sources);
     }
+
+    // Nothing is valid for a member that has no public key share, and the shares of other peers are judged as ever
+    SigShareBatchVerifier verifier{/*per_message_fallback=*/true};
+    PushSigShareToBatchVerifier(verifier, attacker, sig_share, valid_sig, QuorumPubKey{});
+    PushSigShareToBatchVerifier(verifier, honest, sig_share, valid_sig, pk_share);
+    verifier.Verify();
+    BOOST_CHECK(verifier.badSources == std::set<NodeId>{attacker});
 }
 
 BOOST_AUTO_TEST_CASE(bls_check_runs_under_the_scheme_it_was_given)

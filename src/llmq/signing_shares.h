@@ -111,6 +111,7 @@ public:
 // judged in place of the other's (banning an honest sender, or never checking a forged share).
 using SigShareBatchVerifier = SigBatchVerifier<NodeId, std::pair<NodeId, SigShareKey>>;
 
+//! A member can deal in a DKG so that it has no public key share. No signature is valid for it, so its sender is bad
 void PushSigShareToBatchVerifier(SigShareBatchVerifier& batchVerifier, NodeId from, const CSigShare& sigShare,
                                  const QuorumSig& sig, const QuorumPubKey& pubKeyShare);
 

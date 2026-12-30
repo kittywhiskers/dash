@@ -494,13 +494,6 @@ void NetSigning::ProcessPendingSigShares(
             auto quorum = quorums.at(std::make_pair(sigShare.getLlmqType(), sigShare.getQuorumHash()));
             auto pubKeyShare = quorum->GetPubKeyShare(sigShare.getQuorumMember());
 
-            if (!pubKeyShare.IsValid()) {
-                // this should really not happen (we already ensured we have the quorum vvec,
-                // so we should also be able to create all pubkey shares)
-                LogPrintf("NetSigning::%s -- pubKeyShare is invalid, which should not be possible here\n", __func__);
-                assert(false);
-            }
-
             PushSigShareToBatchVerifier(batchVerifier, nodeId, sigShare, sig, pubKeyShare);
             verifyCount++;
         }
