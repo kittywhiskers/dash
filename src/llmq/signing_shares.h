@@ -6,9 +6,10 @@
 #define BITCOIN_LLMQ_SIGNING_SHARES_H
 
 #include <bls/bls.h>
-#include <bls/bls_batchverifier.h>
 #include <evo/types.h>
+#include <llmq/keys.h>
 #include <llmq/params.h>
+#include <llmq/sigbatch.h>
 #include <llmq/signhash.h>
 #include <llmq/signing.h>
 
@@ -66,7 +67,7 @@ class CSigShare : virtual public CSigBase
 protected:
     uint16_t quorumMember{std::numeric_limits<uint16_t>::max()};
 public:
-    CBLSLazySignature sigShare;
+    QuorumLazySig sigShare;
 
     SigShareKey key;
 
@@ -75,7 +76,7 @@ public:
     }
 
     CSigShare(Consensus::LLMQType _llmqType, const uint256& _quorumHash, const uint256& _id, const uint256& _msgHash,
-              uint16_t _quorumMember, const CBLSLazySignature& _sigShare) :
+              uint16_t _quorumMember, const QuorumLazySig& _sigShare) :
                     CSigBase(_llmqType, _quorumHash, _id, _msgHash),
                     quorumMember(_quorumMember),
                     sigShare(_sigShare) {};
@@ -98,7 +99,9 @@ public:
 
     SERIALIZE_METHODS(CSigShare, obj)
     {
-        READWRITE(obj.llmqType, obj.quorumHash, obj.quorumMember, obj.id, obj.msgHash, obj.sigShare);
+        READWRITE(obj.llmqType, obj.quorumHash, obj.quorumMember, obj.id, obj.msgHash);
+        // In a statement of its own, as the type has to be read before
+        READWRITE(AsType(obj.sigShare, obj.llmqType));
         SER_READ(obj, obj.UpdateKey());
     }
 };
@@ -106,10 +109,10 @@ public:
 // Batch entries are keyed by sender as well as SigShareKey. QSIGSHARE is accepted from any peer, so two peers can
 // push the same key; with a sender-less key the second push would alias the first entry, letting one peer's share be
 // judged in place of the other's (banning an honest sender, or never checking a forged share).
-using SigShareBatchVerifier = CBLSBatchVerifier<NodeId, std::pair<NodeId, SigShareKey>>;
+using SigShareBatchVerifier = SigBatchVerifier<NodeId, std::pair<NodeId, SigShareKey>>;
 
 void PushSigShareToBatchVerifier(SigShareBatchVerifier& batchVerifier, NodeId from, const CSigShare& sigShare,
-                                 const CBLSSignature& sig, const CBLSPublicKey& pubKeyShare);
+                                 const QuorumSig& sig, const QuorumPubKey& pubKeyShare);
 
 // Nodes will first announce a signing session with a sessionId to be used in all future P2P messages related to that
 // session. We locally keep track of the mapping for each node. We also assign new sessionIds for outgoing sessions
@@ -167,17 +170,35 @@ public:
     [[nodiscard]] std::string ToString() const;
 };
 
+//! A member's share in a batch
+struct BatchedSigShareFormatter {
+    template <typename Stream>
+    static void Ser(Stream& s, const std::pair<uint16_t, QuorumLazySig>& share)
+    {
+        s << share.first;
+        share.second.SerializeAs(s, Consensus::LLMQCurve::BLS12_381);
+    }
+
+    template <typename Stream>
+    static void Unser(Stream& s, std::pair<uint16_t, QuorumLazySig>& share)
+    {
+        s >> share.first;
+        share.second.UnserializeAs(s, Consensus::LLMQCurve::BLS12_381);
+    }
+};
+
 // sent through the message QBSIGSHARES as a vector of multiple batches
 class CBatchedSigShares
 {
 public:
     uint32_t sessionId{UNINITIALIZED_SESSION_ID};
-    std::vector<std::pair<uint16_t, CBLSLazySignature>> sigShares;
+    std::vector<std::pair<uint16_t, QuorumLazySig>> sigShares;
 
 public:
     SERIALIZE_METHODS(CBatchedSigShares, obj)
     {
-        READWRITE(VARINT(obj.sessionId), LIMITED_VECTOR(obj.sigShares, MAX_MSGS_TOTAL_BATCHED_SIGS));
+        READWRITE(VARINT(obj.sessionId),
+                  Using<LimitedVectorFormatter<MAX_MSGS_TOTAL_BATCHED_SIGS, BatchedSigShareFormatter>>(obj.sigShares));
     }
 
     [[nodiscard]] std::string ToInvString() const;
@@ -666,7 +687,7 @@ private:
 
     bool GetSessionInfoByRecvId(NodeId nodeId, uint32_t sessionId, CSigSharesNodeState::SessionInfo& retInfo)
         EXCLUSIVE_LOCKS_REQUIRED(!cs);
-    static CSigShare RebuildSigShare(const CSigSharesNodeState::SessionInfo& session, const std::pair<uint16_t, CBLSLazySignature>& in);
+    static CSigShare RebuildSigShare(const CSigSharesNodeState::SessionInfo& session, const std::pair<uint16_t, QuorumLazySig>& in);
     bool HasRoomForIncomingSigShare(NodeId nodeId, const CSigSharesNodeState& nodeState) const EXCLUSIVE_LOCKS_REQUIRED(cs);
     bool TryAddPendingIncomingSigShare(NodeId nodeId, CSigSharesNodeState& nodeState, const CSigShare& sigShare)
         EXCLUSIVE_LOCKS_REQUIRED(cs);

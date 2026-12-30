@@ -8,6 +8,8 @@
 #include <dbwrapper.h>
 #include <kernel/cs_main.h> // IWYU pragma: export
 #include <llmq/cache.h>
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
 #include <llmq/commitment.h>
 #include <llmq/quorums.h>
 #include <llmq/types.h>
@@ -267,12 +269,12 @@ std::optional<CFinalCommitment> SelectCommitmentForSigning(const Consensus::LLMQ
 
 VerifyRecSigStatus VerifyRecoveredSig(const Consensus::LLMQParams& llmq_params, const CQuorumManager& qman,
                                       const CBlockIndex* pindexStart, const uint256& id, const uint256& msgHash,
-                                      const CBLSSignature& sig);
+                                      const QuorumSig& sig);
 
 // Verifies a recovered sig that was signed while the chain tip was at signedAtTip
 VerifyRecSigStatus VerifyRecoveredSig(const Consensus::LLMQParams& llmq_params, const CChain& active_chain,
                                       const CQuorumManager& qman, int signedAtHeight, const uint256& id,
-                                      const uint256& msgHash, const CBLSSignature& sig,
+                                      const uint256& msgHash, const QuorumSig& sig,
                                       int signOffset = SIGN_HEIGHT_OFFSET);
 
 /**

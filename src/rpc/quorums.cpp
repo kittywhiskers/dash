@@ -708,7 +708,7 @@ static RPCHelpMan quorum_platformsign()
 }
 
 static bool VerifyRecoveredSigLatestQuorums(const Consensus::LLMQParams& llmq_params, const CChain& active_chain, const llmq::CQuorumManager& qman,
-                                            int signHeight, const uint256& id, const uint256& msgHash, const CBLSSignature& sig)
+                                            int signHeight, const uint256& id, const uint256& msgHash, const llmq::QuorumSig& sig)
 {
     // First check against the current active set, if it fails check against the last active set
     for (int signOffset : {0, llmq_params.dkgInterval}) {
@@ -752,8 +752,8 @@ static RPCHelpMan quorum_verify()
     const uint256 id(ParseHashV(request.params[1], "id"));
     const uint256 msgHash(ParseHashV(request.params[2], "msgHash"));
 
-    CBLSSignature sig;
-    if (!sig.SetHexStr(request.params[3].get_str())) {
+    const llmq::QuorumSig sig{llmq::QuorumSig::FromHex(request.params[3].get_str(), llmqType)};
+    if (!sig.IsValid()) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid signature format");
     }
 

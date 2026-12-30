@@ -297,7 +297,7 @@ template <template <typename> class EncryptedObj, typename Obj>
 [[nodiscard]] bool CActiveMasternodeManager::Decrypt(const EncryptedObj<Obj>& obj, size_t idx, Obj& ret_obj) const
 {
     AssertLockNotHeld(cs);
-    return WITH_READ_LOCK(cs, return obj.Decrypt(idx, m_operator_sk, ret_obj));
+    return WITH_READ_LOCK(cs, return obj.Decrypt(idx, m_operator_sk.Bls12(), ret_obj));
 }
 template bool CActiveMasternodeManager::Decrypt(const CBLSIESEncryptedObject<CBLSSecretKey>& obj, size_t idx,
                                                 CBLSSecretKey& ret_obj) const;
@@ -307,7 +307,22 @@ template bool CActiveMasternodeManager::Decrypt(const CBLSIESMultiRecipientObjec
 [[nodiscard]] CBLSSignature CActiveMasternodeManager::Sign(const uint256& hash) const
 {
     AssertLockNotHeld(cs);
-    return WITH_READ_LOCK(cs, return m_operator_sk.Sign(hash));
+    return WITH_READ_LOCK(cs, return m_operator_sk.Bls12().Sign(hash));
+}
+
+const llmq::QuorumSecKey& CActiveMasternodeManager::QuorumKey(Consensus::LLMQType) const { return m_operator_sk; }
+
+llmq::QuorumSig CActiveMasternodeManager::SignForQuorum(Consensus::LLMQType type, const uint256& hash) const
+{
+    return QuorumKey(type).Sign(hash);
+}
+
+llmq::QuorumPubKey CActiveMasternodeManager::GetQuorumPubKey(Consensus::LLMQType) const { return m_operator_pk; }
+
+std::optional<llmq::QuorumSecKey> CActiveMasternodeManager::DecryptShare(const llmq::EncryptedShare& share, size_t index,
+                                                                         const llmq::ShareContext& context) const
+{
+    return share.Decrypt(index, QuorumKey(context.type), context);
 }
 
 [[nodiscard]] std::vector<uint8_t> CActiveMasternodeManager::SignBasic(const uint256& hash) const

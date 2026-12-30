@@ -4,7 +4,6 @@
 
 #include <llmq/net_signing.h>
 
-#include <bls/bls_batchverifier.h>
 #include <llmq/quorums.h>
 #include <llmq/signhash.h>
 #include <llmq/signing.h>
@@ -24,6 +23,7 @@
 #include <cxxtimer.hpp>
 #include <kernel/cs_main.h>
 #include <llmq/params.h>
+#include <llmq/sigbatch.h>
 #include <llmq/types.h>
 #include <net.h>
 #include <net_processing.h>
@@ -268,7 +268,7 @@ bool NetSigning::ProcessPendingRecoveredSigs()
     }
 
     std::unordered_map<NodeId, std::list<std::shared_ptr<const CRecoveredSig>>> recSigsByNode;
-    std::unordered_map<std::pair<Consensus::LLMQType, uint256>, CBLSPublicKey, StaticSaltedHasher> pubkeys;
+    std::unordered_map<std::pair<Consensus::LLMQType, uint256>, QuorumPubKey, StaticSaltedHasher> pubkeys;
 
     constexpr size_t MAX_UNIQUE_SESSIONS{64};
     bool more_work = m_sig_manager.CollectPendingRecoveredSigsToVerify(MAX_UNIQUE_SESSIONS, recSigsByNode, pubkeys);
@@ -278,7 +278,7 @@ bool NetSigning::ProcessPendingRecoveredSigs()
 
     // It's ok to perform insecure batched verification here as we verify against the quorum public keys, which are not
     // craftable by individual entities, making the rogue public key attack impossible
-    CBLSBatchVerifier<NodeId, uint256> batchVerifier(false, false);
+    SigBatchVerifier<NodeId, uint256> batchVerifier{/*per_message_fallback=*/false};
 
     size_t verifyCount = 0;
     for (const auto& [nodeId, v] : recSigsByNode) {
@@ -470,7 +470,7 @@ void NetSigning::ProcessPendingSigShares(
 {
     // It's ok to perform insecure batched verification here as we verify against the quorum public key shares,
     // which are not craftable by individual entities, making the rogue public key attack impossible
-    SigShareBatchVerifier batchVerifier(false, true);
+    SigShareBatchVerifier batchVerifier{/*per_message_fallback=*/true};
 
     cxxtimer::Timer prepareTimer(true);
     size_t verifyCount = 0;
@@ -482,7 +482,7 @@ void NetSigning::ProcessPendingSigShares(
 
             // Materialize the signature once. Get() internally validates, so if it returns an invalid signature,
             // we know it's malformed. This avoids calling Get() twice (once for IsValid(), once for PushMessage).
-            CBLSSignature sig = sigShare.sigShare.Get();
+            QuorumSig sig = sigShare.sigShare.Get();
             // we didn't check this earlier because we use a lazy BLS signature and tried to avoid doing the expensive
             // deserialization in the message thread
             if (!sig.IsValid()) {

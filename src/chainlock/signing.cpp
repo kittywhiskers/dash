@@ -305,7 +305,7 @@ llmq::RecoveredSigResult ChainLockSigner::HandleNewRecoveredSig(const llmq::CRec
             return std::monostate{};
         }
 
-        clsig = ChainLockSig(lastSignedHeight, lastSignedMsgHash, recoveredSig.sig.Get());
+        clsig = ChainLockSig(lastSignedHeight, lastSignedMsgHash, recoveredSig.sig.Get().Bls12());
     }
     // TODO: split ProcessNewChainLock into network and non-network variants; when no peer
     // is specified (node == -1), only m_inventory is ever populated

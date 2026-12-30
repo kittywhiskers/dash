@@ -114,7 +114,7 @@ UniValue CRecoveredSig::ToJson() const
     ret.pushKV("id", id.ToString());
     ret.pushKV("msgHash", msgHash.ToString());
     ret.pushKV("sig", sig.Get().ToString());
-    ret.pushKV("hash", sig.Get().GetHash().ToString());
+    ret.pushKV("hash", (HashWriter{} << AsType(sig.Get(), llmqType)).GetHash().ToString());
     return ret;
 }
 } // namespace llmq

@@ -159,7 +159,7 @@ RecoveredSigResult CEHFSignalsHandler::HandleNewRecoveredSig(const CRecoveredSig
         }
 
         mnhfPayload.signal.quorumHash = recoveredSig.getQuorumHash();
-        mnhfPayload.signal.sig = recoveredSig.sig.Get();
+        mnhfPayload.signal.sig = recoveredSig.sig.Get().Bls12();
 
         CMutableTransaction tx = mnhfPayload.PrepareTx();
 

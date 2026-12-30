@@ -25,6 +25,7 @@
 #include <evo/types.h>
 #include <hash.h>
 #include <llmq/params.h>
+#include <llmq/scheme.h>
 #include <llmq/types.h>
 #include <logging.h>
 #include <net.h>
@@ -80,7 +81,7 @@ void CSigShare::UpdateKey()
 }
 
 void PushSigShareToBatchVerifier(SigShareBatchVerifier& batchVerifier, NodeId from, const CSigShare& sigShare,
-                                 const CBLSSignature& sig, const CBLSPublicKey& pubKeyShare)
+                                 const QuorumSig& sig, const QuorumPubKey& pubKeyShare)
 {
     batchVerifier.PushMessage(from, {from, sigShare.GetKey()}, sigShare.GetSignHash(), sig, pubKeyShare);
 }
@@ -813,8 +814,8 @@ std::shared_ptr<CRecoveredSig> CSigSharesManager::TryRecoverSig(const CQuorum& q
         return nullptr;
     }
 
-    std::vector<CBLSSignature> sigSharesForRecovery;
-    std::vector<CBLSId> idsForRecovery;
+    std::vector<QuorumSig> sigSharesForRecovery;
+    std::vector<uint256> idsForRecovery;
     {
         LOCK(cs);
 
@@ -834,7 +835,7 @@ std::shared_ptr<CRecoveredSig> CSigSharesManager::TryRecoverSig(const CQuorum& q
                 return nullptr;
             }
             const auto& sigShare = sigSharesForSignHash->begin()->second;
-            CBLSSignature recoveredSig = sigShare.sigShare.Get();
+            QuorumSig recoveredSig = sigShare.sigShare.Get();
             LogPrint(BCLog::LLMQ_SIGS, "CSigSharesManager::%s -- recover single-node signature. id=%s, msgHash=%s\n",
                      __func__, id.ToString(), msgHash.ToString());
 
@@ -861,8 +862,8 @@ std::shared_ptr<CRecoveredSig> CSigSharesManager::TryRecoverSig(const CQuorum& q
 
     // now recover it
     cxxtimer::Timer t(true);
-    CBLSSignature recoveredSig;
-    if (!recoveredSig.Recover(sigSharesForRecovery, idsForRecovery)) {
+    const QuorumSig recoveredSig{KeyScheme::Get(quorum.params.type).Recover(sigSharesForRecovery, idsForRecovery)};
+    if (!recoveredSig.IsValid()) {
         LogPrint(BCLog::LLMQ_SIGS, "CSigSharesManager::%s -- failed to recover signature. id=%s, msgHash=%s, time=%d\n", __func__,
                   id.ToString(), msgHash.ToString(), t.count());
         return nullptr;
@@ -1431,7 +1432,7 @@ bool CSigSharesManager::GetSessionInfoByRecvId(NodeId nodeId, uint32_t sessionId
     return nodeStates[nodeId].GetSessionInfoByRecvId(sessionId, retInfo);
 }
 
-CSigShare CSigSharesManager::RebuildSigShare(const CSigSharesNodeState::SessionInfo& session, const std::pair<uint16_t, CBLSLazySignature>& in)
+CSigShare CSigSharesManager::RebuildSigShare(const CSigSharesNodeState::SessionInfo& session, const std::pair<uint16_t, QuorumLazySig>& in)
 {
     const auto& [member, sig] = in;
     CSigShare sigShare(session.llmqType, session.quorumHash, session.id, session.msgHash, member, sig);
@@ -1647,8 +1648,8 @@ std::shared_ptr<CRecoveredSig> CSigSharesManager::RecoverOptimistically(const Op
     std::shared_ptr<CRecoveredSig> rs;
     if (!already_recovered) {
         const size_t threshold{static_cast<size_t>(quorum.params.threshold)};
-        std::vector<CBLSSignature> sigs;
-        std::vector<CBLSId> ids;
+        std::vector<QuorumSig> sigs;
+        std::vector<uint256> ids;
         const auto add{[&](const CSigShare& sigShare) {
             if (sigs.size() == threshold) return;
             sigs.emplace_back(sigShare.sigShare.Get());
@@ -1657,8 +1658,8 @@ std::shared_ptr<CRecoveredSig> CSigSharesManager::RecoverOptimistically(const Op
         for (const auto& sigShare : work.verified) add(sigShare);
         for (const auto& [_, sigShare] : work.unverified) add(sigShare);
 
-        CBLSSignature recovered;
-        if (recovered.Recover(sigs, ids)) {
+        const QuorumSig recovered{KeyScheme::Get(quorum.params.type).Recover(sigs, ids)};
+        if (recovered.IsValid()) {
             rs = std::make_shared<CRecoveredSig>(quorum.params.type, quorum.qc->quorumHash, session.getId(),
                                                  session.getMsgHash(), recovered);
             if (!recovered.VerifyInsecure(quorum.qc->quorumPublicKey, rs->buildSignHash().Get())) rs = nullptr;
@@ -1739,7 +1740,7 @@ std::optional<CSigShare> CSigSharesManager::CreateSigShareForSingleMember(const 
     uint256 signHash = sigShare.buildSignHash().Get();
 
     // Single-member quorums use the operator key as their quorum key.
-    sigShare.sigShare.Set(m_mn_activeman.Sign(signHash));
+    sigShare.sigShare.Set(m_mn_activeman.SignForQuorum(quorum.params.type, signHash));
 
     if (!sigShare.sigShare.Get().IsValid()) {
         LogPrintf("CSigSharesManager::%s -- failed to sign sigShare. signHash=%s, id=%s, msgHash=%s, time=%s\n",
@@ -1771,7 +1772,7 @@ std::optional<CSigShare> CSigSharesManager::CreateSigShare(const CQuorum& quorum
         return CreateSigShareForSingleMember(quorum, id, msgHash);
     }
     cxxtimer::Timer t(true);
-    const CBLSSecretKey& skShare = quorum.GetSkShare();
+    const QuorumSecKey& skShare = quorum.GetSkShare();
     if (!skShare.IsValid()) {
         LogPrint(BCLog::LLMQ_SIGS, "CSigSharesManager::%s -- we don't have our skShare for quorum %s\n", __func__, quorum.qc->quorumHash.ToString());
         return std::nullopt;

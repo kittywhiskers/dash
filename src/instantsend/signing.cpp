@@ -395,7 +395,7 @@ void InstantSendSigner::HandleNewInstantSendLockRecoveredSig(const llmq::CRecove
     }
     // Near a rotation the quorum that signed can be of another cycle than the one selected at this node's tip.
     islock->cycleHash = GetCycleHash(*quorum_base, llmq_params->dkgInterval);
-    islock->sig = recoveredSig.sig;
+    islock->sig.Set(recoveredSig.sig.Get().Bls12());
     m_isman.TryEmplacePendingLock(/*hash=*/::SerializeHash(*islock), /*id=*/-1, islock);
 }
 

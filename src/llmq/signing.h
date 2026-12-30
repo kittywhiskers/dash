@@ -5,9 +5,9 @@
 #ifndef BITCOIN_LLMQ_SIGNING_H
 #define BITCOIN_LLMQ_SIGNING_H
 
-#include <bls/bls.h>
 #include <dbwrapper.h>
 #include <hash.h>
+#include <llmq/keys.h>
 #include <llmq/params.h>
 #include <llmq/types.h>
 #include <net_types.h>
@@ -77,17 +77,17 @@ public:
 class CRecoveredSig : virtual public CSigBase
 {
 public:
-    const CBLSLazySignature sig;
+    const QuorumLazySig sig;
 
     CRecoveredSig() = default;
 
-    CRecoveredSig(Consensus::LLMQType _llmqType, const uint256& _quorumHash, const uint256& _id, const uint256& _msgHash, const CBLSLazySignature& _sig) :
+    CRecoveredSig(Consensus::LLMQType _llmqType, const uint256& _quorumHash, const uint256& _id, const uint256& _msgHash, const QuorumLazySig& _sig) :
                   CSigBase(_llmqType, _quorumHash, _id, _msgHash), sig(_sig) {UpdateHash();};
     CRecoveredSig(Consensus::LLMQType _llmqType, const uint256& _quorumHash, const uint256& _id,
-                  const uint256& _msgHash, const CBLSSignature& _sig) :
+                  const uint256& _msgHash, const QuorumSig& _sig) :
         CSigBase(_llmqType, _quorumHash, _id, _msgHash)
     {
-        const_cast<CBLSLazySignature&>(sig).Set(_sig);
+        const_cast<QuorumLazySig&>(sig).Set(_sig);
         UpdateHash();
     };
 
@@ -103,8 +103,10 @@ private:
 public:
     SERIALIZE_METHODS(CRecoveredSig, obj)
     {
-        READWRITE(const_cast<Consensus::LLMQType&>(obj.llmqType), const_cast<uint256&>(obj.quorumHash), const_cast<uint256&>(obj.id),
-                  const_cast<uint256&>(obj.msgHash), const_cast<CBLSLazySignature&>(obj.sig));
+        READWRITE(const_cast<Consensus::LLMQType&>(obj.llmqType), const_cast<uint256&>(obj.quorumHash),
+                  const_cast<uint256&>(obj.id), const_cast<uint256&>(obj.msgHash));
+        // In a statement of its own, as the type has to be read before
+        READWRITE(AsType(obj.sig, obj.llmqType));
         SER_READ(obj, obj.UpdateHash());
     }
 
@@ -237,7 +239,7 @@ public:
         EXCLUSIVE_LOCKS_REQUIRED(!cs_pending);
     [[nodiscard]] bool CollectPendingRecoveredSigsToVerify(
         size_t maxUniqueSessions, std::unordered_map<NodeId, std::list<std::shared_ptr<const CRecoveredSig>>>& retSigShares,
-        std::unordered_map<std::pair<Consensus::LLMQType, uint256>, CBLSPublicKey, StaticSaltedHasher>& ret_pubkeys)
+        std::unordered_map<std::pair<Consensus::LLMQType, uint256>, QuorumPubKey, StaticSaltedHasher>& ret_pubkeys)
         EXCLUSIVE_LOCKS_REQUIRED(!cs_pending);
     // Drop pending (not-yet-verified) recovered sigs queued by this peer (called eagerly by
     // NetSigning::BanNode and finally by PeerManagerImpl::FinalizeNode once a discouraged peer

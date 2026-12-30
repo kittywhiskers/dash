@@ -553,7 +553,7 @@ BOOST_AUTO_TEST_CASE(sig_share_batch_verifier_judges_each_sender_by_its_own_shar
     };
 
     for (const auto& [pushes, expected_bad_sources] : cases) {
-        SigShareBatchVerifier verifier(/*_secureVerification=*/false, /*_perMessageFallback=*/true);
+        SigShareBatchVerifier verifier{/*per_message_fallback=*/true};
         for (const auto& push : pushes) {
             PushSigShareToBatchVerifier(verifier, push.from, sig_share, push.sig, pk_share);
         }

@@ -811,7 +811,7 @@ CQuorumCPtr SelectQuorumForSigning(const Consensus::LLMQParams& llmq_params, con
 
 VerifyRecSigStatus VerifyRecoveredSig(const Consensus::LLMQParams& llmq_params, const CQuorumManager& qman,
                                       const CBlockIndex* pindexStart, const uint256& id, const uint256& msgHash,
-                                      const CBLSSignature& sig)
+                                      const QuorumSig& sig)
 {
     auto quorum = SelectQuorumForSigning(llmq_params, qman, id, pindexStart);
     if (!quorum) {
@@ -837,7 +837,7 @@ std::optional<CFinalCommitment> SelectCommitmentForSigning(const Consensus::LLMQ
 
 VerifyRecSigStatus VerifyRecoveredSig(const Consensus::LLMQParams& llmq_params, const CChain& active_chain,
                                       const CQuorumManager& qman, int signedAtHeight, const uint256& id,
-                                      const uint256& msgHash, const CBLSSignature& sig, const int signOffset)
+                                      const uint256& msgHash, const QuorumSig& sig, const int signOffset)
 {
     const CBlockIndex* pindexStart = WITH_LOCK(::cs_main, return SelectQuorumForSigningStartBlock(active_chain, signedAtHeight, signOffset));
     return VerifyRecoveredSig(llmq_params, qman, pindexStart, id, msgHash, sig);

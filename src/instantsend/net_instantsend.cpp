@@ -285,7 +285,7 @@ std::unique_ptr<NetInstantSend::BatchVerificationData> NetInstantSend::BuildVeri
         }
         llmq::CRecoveredSig recovered_sig;
         if (m_sigman.GetRecoveredSig(llmq_params.type, id, islock->txid, recovered_sig) &&
-            recovered_sig.getQuorumHash() == quorum->qc->quorumHash && recovered_sig.sig.Get() == sig) {
+            recovered_sig.getQuorumHash() == quorum->qc->quorumHash && recovered_sig.sig.Get().Bls12() == sig) {
             data->alreadyVerified++;
             data->checked.emplace(hash);
             continue;

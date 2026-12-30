@@ -6,6 +6,8 @@
 #define BITCOIN_ACTIVE_MASTERNODE_H
 
 #include <bls/bls.h>
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
 
 #include <netaddress.h>
 #include <primitives/transaction.h>
@@ -13,6 +15,7 @@
 #include <uint256.h>
 
 #include <stddef.h>
+#include <optional>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -28,7 +31,7 @@ private:
     CConnman& m_connman;
     CDeterministicMNManager& m_dmnman;
     const CBLSPublicKey m_operator_pk;
-    const CBLSSecretKey m_operator_sk;
+    const llmq::QuorumSecKey m_operator_sk;
 
 private:
     enum class MasternodeState {
@@ -71,12 +74,19 @@ public:
     [[nodiscard]] CBLSSignature Sign(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(!cs);
     [[nodiscard]] std::vector<uint8_t> SignBasic(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(!cs);
 
+    // With the operator key for quorums of a type. Not valid where the node was given none
+    [[nodiscard]] llmq::QuorumSig SignForQuorum(Consensus::LLMQType type, const uint256& hash) const;
+    [[nodiscard]] llmq::QuorumPubKey GetQuorumPubKey(Consensus::LLMQType type) const;
+    [[nodiscard]] std::optional<llmq::QuorumSecKey> DecryptShare(const llmq::EncryptedShare& share, size_t index,
+                                                                 const llmq::ShareContext& context) const;
+
     [[nodiscard]] COutPoint GetOutPoint() const { READ_LOCK(cs); return m_outpoint; }
     [[nodiscard]] uint256 GetProTxHash() const { READ_LOCK(cs); return m_protx_hash; }
     [[nodiscard]] CService GetService() const { READ_LOCK(cs); return m_service; }
     [[nodiscard]] CBLSPublicKey GetPubKey() const;
 
 private:
+    [[nodiscard]] const llmq::QuorumSecKey& QuorumKey(Consensus::LLMQType type) const;
     void InitInternal(const CBlockIndex* pindex) EXCLUSIVE_LOCKS_REQUIRED(cs);
     bool GetLocalAddress(CService& addrRet) EXCLUSIVE_LOCKS_REQUIRED(cs);
 };

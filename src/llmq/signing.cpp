@@ -573,7 +573,7 @@ void CSigningManager::RemoveNode(NodeId node_id)
 
 bool CSigningManager::CollectPendingRecoveredSigsToVerify(
     size_t maxUniqueSessions, std::unordered_map<NodeId, std::list<std::shared_ptr<const CRecoveredSig>>>& retSigShares,
-    std::unordered_map<std::pair<Consensus::LLMQType, uint256>, CBLSPublicKey, StaticSaltedHasher>& ret_pubkeys)
+    std::unordered_map<std::pair<Consensus::LLMQType, uint256>, QuorumPubKey, StaticSaltedHasher>& ret_pubkeys)
 {
     bool more_work{false};
 
