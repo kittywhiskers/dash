@@ -8271,6 +8271,7 @@ SpecialTxRules GetSpecialTxRules(const CBlockIndex* pindexPrev, const Chainstate
         .ipv4_optional = DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_IPV4_OPTIONAL),
         .cbtx_version = CbTxVersionAfter(pindexPrev, chainman, v24),
         .ehf_recent_quorum = DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_PQAI),
+        .bls24 = DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_PQAI),
         .bls_scheme = BLSSchemeAfter(pindexPrev, chainman.GetConsensus()),
     };
 }

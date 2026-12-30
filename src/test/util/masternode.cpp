@@ -13,9 +13,12 @@
 #include <evo/dmn_types.h>
 #include <evo/netinfo.h>
 #include <evo/providertx.h>
+#include <evo/sharedcollateral.h>
 #include <evo/specialtx.h>
+#include <evo/types.h>
 #include <hash.h>
 #include <key.h>
+#include <messagesigner.h>
 #include <primitives/transaction.h>
 #include <pubkey.h>
 #include <script/interpreter.h>
@@ -31,9 +34,11 @@
 #include <util/translation.h>
 #include <validation.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -156,4 +161,178 @@ CScript GenerateRandomAddress()
     CKey key;
     key.MakeNewKey(false);
     return GetScriptForDestination(PKHash(key.GetPubKey()));
+}
+
+ProviderTxBuilder::Operator ProviderTxBuilder::Operator::Make()
+{
+    Operator ret;
+    ret.bls12.MakeNewKey();
+    ret.bls24 = bls24::MakeSecretKeyPtr(dashpay::pkc::Bls24SecretKey::generate());
+    return ret;
+}
+
+ProvenOperatorKey ProviderTxBuilder::Operator::Proven() const
+{
+    return {bls24->public_key(), bls24->prove_possession()};
+}
+
+static bls24::EncodedSignature SignBls24(const Bls24Secret& key, const uint256& hash)
+{
+    return key->sign_digest(bls24::DigestOf(hash));
+}
+
+template <typename Payload>
+static uint256 SignedHash(const Payload& payload, const CTransaction&)
+{
+    return ::SerializeSigHash(payload);
+}
+
+//! What the owners of a shared masternode sign; an ordinary registration with its own collateral has no signature
+static uint256 SignedHash(const CProRegTx& payload, const CTransaction& tx)
+{
+    return payload.MakeSharedRegConsentHash(tx);
+}
+
+static std::vector<CompactSignature> SignByAll(const std::vector<CKey>& owners, const uint256& hash)
+{
+    std::vector<CompactSignature> ret(owners.size());
+    for (size_t i{0}; i < owners.size(); ++i) {
+        std::vector<unsigned char> sig;
+        Assert(CHashSigner::SignHash(hash, owners[i], sig));
+        Assert(sig.size() == ret[i].size());
+        std::copy(sig.begin(), sig.end(), ret[i].begin());
+    }
+    return ret;
+}
+
+template <typename Payload, typename Sign>
+CMutableTransaction ProviderTxBuilder::Build(Payload payload, const Sign& sign, CAmount amount, const CScript& script)
+{
+    CMutableTransaction tx;
+    tx.nVersion = 3;
+    tx.nType = Payload::SPECIALTX_TYPE;
+    const auto spent = FundTransaction(m_builder_chainman, tx, m_builder_utxos, script, amount,
+                                       /*script_change=*/GetScriptForDestination(PKHash(m_builder_key.GetPubKey())));
+    tx.vout.back().nValue -= fee;
+    payload.inputsHash = CalcTxInputsHash(CTransaction(tx));
+    sign(payload, SignedHash(payload, CTransaction(tx)));
+    SetTxPayload(tx, payload);
+    SignTransaction(tx, spent, m_builder_key);
+    return tx;
+}
+
+template <typename Payload>
+static void SetSinglePayout(Payload& payload)
+{
+    if (payload.nVersion >= ProTxVersion::ExtAddr) {
+        payload.payouts = {{GenerateRandomAddress(), MasternodePayoutShare::MAX_REWARD}};
+    } else {
+        payload.scriptPayout = GenerateRandomAddress();
+    }
+}
+
+CMutableTransaction ProviderTxBuilder::Register(uint16_t version, int port, const CKey& owner, const Operator& op,
+                                                const std::optional<ProvenOperatorKey>& key, MnType type)
+{
+    CProRegTx payload;
+    payload.nVersion = version;
+    payload.nType = type;
+    payload.netInfo = NetInfoInterface::MakeNetInfo(version);
+    Assert(payload.netInfo->AddEntry(NetInfoPurpose::CORE_P2P, strprintf("1.1.1.1:%d", port)) == NetInfoStatus::Success);
+    if (type == MnType::Evo) {
+        payload.platformNodeID = uint160{Span{SerializeHash(std::make_pair(std::string{"platform"}, port)).begin(), 20}};
+        if (version >= ProTxVersion::ExtAddr) {
+            Assert(payload.netInfo->AddEntry(NetInfoPurpose::PLATFORM_P2P, strprintf("1.1.1.1:%d", port + 10000)) == NetInfoStatus::Success);
+            Assert(payload.netInfo->AddEntry(NetInfoPurpose::PLATFORM_HTTPS, strprintf("1.1.1.1:%d", port + 20000)) == NetInfoStatus::Success);
+        } else {
+            payload.platformP2PPort = port + 10000;
+            payload.platformHTTPPort = port + 20000;
+        }
+    }
+    payload.collateralOutpoint.n = 0;
+    payload.keyIDOwner = payload.keyIDVoting = owner.GetPubKey().GetID();
+    payload.pubKeyOperator.Set(op.bls12.GetPublicKey());
+    if (key) payload.operatorKeyBls24 = *key;
+    SetSinglePayout(payload);
+    return Build(payload, [](auto&, const auto&) {}, GetMnType(type).collat_amount);
+}
+
+CMutableTransaction ProviderTxBuilder::UpdateService(const uint256& hash, uint16_t version, int port,
+                                                     const CBLSSecretKey& bls12, const Bls24Secret& bls24,
+                                                     const std::optional<ProvenOperatorKey>& key)
+{
+    CProUpServTx payload;
+    payload.nVersion = version;
+    payload.proTxHash = hash;
+    payload.netInfo = NetInfoInterface::MakeNetInfo(version);
+    Assert(payload.netInfo->AddEntry(NetInfoPurpose::CORE_P2P, strprintf("1.1.1.1:%d", port)) == NetInfoStatus::Success);
+    payload.operatorKeyBls24 = key;
+    return Build(payload, [&](CProUpServTx& p, const uint256& sig_hash) {
+        if (version < ProTxVersion::BLS24 || key) p.sig = SignBLS(bls12, sig_hash, SchemeForNextBlock(m_builder_chainman));
+        if (version >= ProTxVersion::BLS24) p.sigBls24 = SignBls24(bls24, sig_hash);
+    });
+}
+
+CMutableTransaction ProviderTxBuilder::UpdateRegistrar(const Node& node, uint16_t version, const CBLSSecretKey& bls12,
+                                                       const std::optional<ProvenOperatorKey>& key)
+{
+    CProUpRegTx payload;
+    payload.nVersion = version;
+    payload.proTxHash = node.hash;
+    payload.pubKeyOperator.Set(bls12.GetPublicKey());
+    payload.operatorKeyBls24 = key;
+    payload.keyIDVoting = node.owner.GetPubKey().GetID();
+    SetSinglePayout(payload);
+    return Build(payload, [&](CProUpRegTx& p, const uint256& sig_hash) {
+        Assert(CHashSigner::SignHash(sig_hash, node.owner, p.vchSig));
+    });
+}
+
+CMutableTransaction ProviderTxBuilder::RegisterShared(uint16_t version, int port, const std::vector<CKey>& owners,
+                                                      const Operator& op, const std::optional<ProvenOperatorKey>& key)
+{
+    CProRegTx payload;
+    payload.nVersion = version;
+    payload.netInfo = NetInfoInterface::MakeNetInfo(version);
+    Assert(payload.netInfo->AddEntry(NetInfoPurpose::CORE_P2P, strprintf("1.1.1.1:%d", port)) == NetInfoStatus::Success);
+    payload.collateralOutpoint.n = 0;
+    payload.keyIDVoting = owners.front().GetPubKey().GetID();
+    payload.pubKeyOperator.Set(op.bls12.GetPublicKey());
+    if (key) payload.operatorKeyBls24 = *key;
+    const CAmount collateral{GetMnType(payload.nType).collat_amount};
+    for (const auto& owner : owners) {
+        payload.shares.push_back({collateral / static_cast<CAmount>(owners.size()), GenerateRandomAddress(), CScript(),
+                                  owner.GetPubKey().GetID()});
+    }
+    return Build(payload, [&](CProRegTx& p, const uint256& hash) { p.vchJoinSigs = SignByAll(owners, hash); },
+                 collateral, SharedCollateralScript());
+}
+
+CMutableTransaction ProviderTxBuilder::UpdateSharedRegistrar(const SharedNode& node, uint16_t version,
+                                                             const CBLSSecretKey& bls12,
+                                                             const std::optional<ProvenOperatorKey>& key)
+{
+    CProUpSharedRegTx payload;
+    payload.nVersion = version;
+    payload.proTxHash = node.hash;
+    payload.pubKeyOperator.Set(bls12.GetPublicKey());
+    payload.operatorKeyBls24 = key;
+    payload.keyIDVoting = node.owners.front().GetPubKey().GetID();
+    return Build(payload, [&](CProUpSharedRegTx& p, const uint256& hash) { p.vchSigs = SignByAll(node.owners, hash); });
+}
+
+CMutableTransaction ProviderTxBuilder::Revoke(const uint256& hash, uint16_t version, const CBLSSecretKey& key)
+{
+    CProUpRevTx payload;
+    payload.nVersion = version;
+    payload.proTxHash = hash;
+    return Build(payload, [&](CProUpRevTx& p, const uint256& sig_hash) { p.sig = key.Sign(sig_hash); });
+}
+
+CMutableTransaction ProviderTxBuilder::Revoke(const uint256& hash, uint16_t version, const Bls24Secret& key)
+{
+    CProUpRevTx payload;
+    payload.nVersion = version;
+    payload.proTxHash = hash;
+    return Build(payload, [&](CProUpRevTx& p, const uint256& sig_hash) { p.sigBls24 = SignBls24(key, sig_hash); });
 }

@@ -23,6 +23,7 @@
 
 #include <addresstype.h>
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <chain.h>
 #include <coins.h>
 #include <consensus/amount.h>
@@ -54,6 +55,8 @@
 #include <util/check.h>
 #include <util/ranges_set.h>
 #include <util/time.h>
+
+#include <dashpay/pkc/bls24/context.hpp>
 
 #include <algorithm>
 #include <array>
@@ -240,10 +243,56 @@ static bool IsSchemeMigration(int old_version, int new_version)
     return old_version == ProTxVersion::LegacyBLS && new_version > ProTxVersion::LegacyBLS;
 }
 
+/** Reject reason if proTx would let a BLS12-381 key alone act for a masternode of ProTxVersion::BLS24, or raise one
+ *  without a BLS24-509 key. Checked again while applying a block, whose earlier transactions change the state. */
+static const char* RatchetViolation(const CDeterministicMNState& state_mn, const CProUpServTx& proTx)
+{
+    const bool raised{state_mn.nVersion >= ProTxVersion::BLS24};
+    if (raised && proTx.nVersion < ProTxVersion::BLS24) return "bad-protx-version-downgrade";
+    if (raised && proTx.operatorKeyBls24) return "bad-protx-bls24-key-set";
+    if (!raised && proTx.nVersion >= ProTxVersion::BLS24 && !proTx.operatorKeyBls24) return "bad-protx-bls24-key-missing";
+    return nullptr;
+}
+
+static const char* RatchetViolation(const CDeterministicMNState& state_mn, const CProUpRevTx& proTx)
+{
+    const bool raised{state_mn.nVersion >= ProTxVersion::BLS24};
+    if (raised && proTx.nVersion < ProTxVersion::BLS24) return "bad-protx-version-downgrade";
+    // A revocation is not what raises a masternode
+    if (!raised && proTx.nVersion >= ProTxVersion::BLS24) return "bad-protx-version-disallowed";
+    return nullptr;
+}
+
+template <typename RegistrarTx>
+static const char* RatchetViolation(const CDeterministicMNState& state_mn, const RegistrarTx& proTx, bool raises)
+{
+    const bool raised{state_mn.nVersion >= ProTxVersion::BLS24};
+    if (raised && !raises) return "bad-protx-version-downgrade";
+    if (raises && !proTx.operatorKeyBls24 &&
+        (!raised || state_mn.IsOperatorChange(proTx.pubKeyOperator, proTx.operatorKeyBls24))) {
+        return "bad-protx-bls24-key-missing";
+    }
+    return nullptr;
+}
+
+static const char* RatchetViolation(const CDeterministicMNState& state_mn, const CProUpRegTx& proTx)
+{
+    return RatchetViolation(state_mn, proTx, proTx.nVersion >= ProTxVersion::BLS24);
+}
+
+static const char* RatchetViolation(const CDeterministicMNState& state_mn, const CProUpSharedRegTx& proTx)
+{
+    return RatchetViolation(state_mn, proTx, proTx.nVersion >= CProUpSharedRegTx::BLS24_VERSION);
+}
+
 static bool SetStateVersion(CDeterministicMNState& state_mn, uint16_t nVersion, MnType nType,
                             const Consensus::Params& consensus_params, BlockValidationState& state)
 {
     const bool needs_extended = nVersion >= ProTxVersion::ExtAddr;
+    // An operator there has both keys, and no operator has neither
+    if (nVersion >= ProTxVersion::BLS24 && state_mn.HasOperatorKey() != state_mn.HasOperatorKeyBls24()) {
+        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-bls24-key-missing");
+    }
     // Before the early-return: ProUpServ pre-sets nVersion, so migrate scriptPayout into the ExtAddr
     // payout list here or it would be skipped.
     if (needs_extended && state_mn.payouts.empty() && !state_mn.scriptPayout.empty()) {
@@ -293,8 +342,14 @@ static bool SetStateVersion(CDeterministicMNState& state_mn, uint16_t nVersion, 
 static bool ApplyProUpServTx(CDeterministicMNState& state_mn, const CProUpServTx& proTx, bool is_v24_active,
                              const Consensus::Params& consensus_params, BlockValidationState& state)
 {
+    if (const char* reason{RatchetViolation(state_mn, proTx)}) {
+        return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, reason);
+    }
     const uint16_t current_version{static_cast<uint16_t>(state_mn.nVersion)};
     const uint16_t target_version{is_v24_active ? std::max<uint16_t>(current_version, proTx.nVersion) : current_version};
+    if (proTx.operatorKeyBls24) {
+        state_mn.pubKeyOperatorBls24 = proTx.operatorKeyBls24->pubKey;
+    }
     if (is_v24_active) {
         // Extended addresses support in v24 means that the version can be updated
         state_mn.nVersion = proTx.nVersion;
@@ -440,11 +495,11 @@ bool CSpecialTxProcessor::CheckSpecialTxInner(const CChain* chain, const CTransa
         case TRANSACTION_PROVIDER_UPDATE_REVOKE:
             return CheckProUpRevTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules, state, check_sigs);
         case TRANSACTION_PROVIDER_DISSOLVE:
-            return CheckProDisTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules.v24, state, check_sigs);
+            return CheckProDisTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules, state, check_sigs);
         case TRANSACTION_PROVIDER_UPDATE_SHARE:
-            return CheckProUpShareTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules.v24, state, check_sigs);
+            return CheckProUpShareTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules, state, check_sigs);
         case TRANSACTION_PROVIDER_UPDATE_SHARED_REGISTRAR:
-            return CheckProUpSharedRegTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules.v24, state, check_sigs);
+            return CheckProUpSharedRegTx(tx, pindexPrev, m_dmnman, m_consensus_params, rules, state, check_sigs);
         case TRANSACTION_COINBASE: {
             if (!tx.IsCoinBase()) {
                 return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-cbtx-invalid");
@@ -650,6 +705,9 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
             newList.HasOperatorKeyUnderAnyScheme(dmn->pdmnState->pubKeyOperator.Get(), /*self=*/uint256())) {
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
         }
+        if (newList.HasOperatorKeyBls24(dmn->pdmnState->pubKeyOperatorBls24, /*self=*/uint256())) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
+        }
 
         newList.AddMN(dmn);
 
@@ -717,6 +775,9 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
                                                  /*self=*/opt_proTx->proTxHash)) {
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
         }
+        if (newList.HasOperatorKeyBls24(newState->pubKeyOperatorBls24, /*self=*/opt_proTx->proTxHash)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
+        }
 
         newList.UpdateMN(opt_proTx->proTxHash, newState);
         if (debugLogs) {
@@ -736,9 +797,12 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
             // shared masternodes are updated via ProUpShareTx / ProUpSharedRegTx exclusively
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-shared-mn");
         }
+        if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_proTx)}) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, reason);
+        }
         auto newState = std::make_shared<CDeterministicMNState>(*dmn->pdmnState);
         const uint16_t old_version{static_cast<uint16_t>(newState->nVersion)};
-        const bool operator_changed{newState->pubKeyOperator != opt_proTx->pubKeyOperator};
+        const bool operator_changed{newState->IsOperatorChange(opt_proTx->pubKeyOperator, opt_proTx->operatorKeyBls24)};
         const uint16_t target_version{is_v24_active ? std::max<uint16_t>(old_version, opt_proTx->nVersion)
                                                     : (operator_changed ? opt_proTx->nVersion : old_version)};
 
@@ -763,6 +827,12 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
             newState->ResetOperatorFields();
             newState->BanIfNotBanned(nHeight);
             newState->pubKeyOperator = opt_proTx->pubKeyOperator;
+        }
+        if (opt_proTx->operatorKeyBls24) {
+            newState->pubKeyOperatorBls24 = opt_proTx->operatorKeyBls24->pubKey;
+            if (newList.HasOperatorKeyBls24(newState->pubKeyOperatorBls24, /*self=*/opt_proTx->proTxHash)) {
+                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
+            }
         }
         newState->keyIDVoting = opt_proTx->keyIDVoting;
         // The state version selects the operator key's encoding, so the stored key
@@ -795,6 +865,9 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
         auto dmn = newList.GetMN(opt_proTx->proTxHash);
         if (!dmn) {
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-hash");
+        }
+        if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_proTx)}) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, reason);
         }
         auto newState = std::make_shared<CDeterministicMNState>(*dmn->pdmnState);
         const uint16_t old_version{static_cast<uint16_t>(newState->nVersion)};
@@ -862,9 +935,15 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-proupsharedreg-not-shared");
         }
 
+        if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_proTx)}) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, reason);
+        }
         auto newState = std::make_shared<CDeterministicMNState>(*dmn->pdmnState);
         const uint16_t old_version{static_cast<uint16_t>(newState->nVersion)};
-        const bool operator_changed{newState->pubKeyOperator != opt_proTx->pubKeyOperator};
+        const uint16_t target_version{opt_proTx->nVersion >= CProUpSharedRegTx::BLS24_VERSION
+                                          ? std::max<uint16_t>(old_version, ProTxVersion::BLS24)
+                                          : old_version};
+        const bool operator_changed{newState->IsOperatorChange(opt_proTx->pubKeyOperator, opt_proTx->operatorKeyBls24)};
         if (operator_changed) {
             // Operator-key change semantics match ProUpRegTx: reset all operator related
             // fields and put the MN into PoSe-banned state until a new ProUpServTx arrives
@@ -872,10 +951,16 @@ bool CSpecialTxProcessor::ApplyTxToList(const CTransaction& tx, gsl::not_null<co
             newState->BanIfNotBanned(nHeight);
             newState->pubKeyOperator = opt_proTx->pubKeyOperator;
         }
+        if (opt_proTx->operatorKeyBls24) {
+            newState->pubKeyOperatorBls24 = opt_proTx->operatorKeyBls24->pubKey;
+            if (newList.HasOperatorKeyBls24(newState->pubKeyOperatorBls24, /*self=*/opt_proTx->proTxHash)) {
+                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-protx-dup-key");
+            }
+        }
         newState->keyIDVoting = opt_proTx->keyIDVoting;
         // Shared masternodes are always ExtAddr or later; restore the state version that
-        // ResetOperatorFields() cleared
-        if (!SetStateVersion(*newState, old_version, dmn->nType, m_consensus_params, state)) {
+        // ResetOperatorFields() cleared, or raise it
+        if (!SetStateVersion(*newState, target_version, dmn->nType, m_consensus_params, state)) {
             return false;
         }
         // CheckProUpSharedRegTx ran against pindexPrev, so transactions earlier in this same
@@ -1372,18 +1457,38 @@ static bool CheckStringSig(const ProTx& proTx, const PKHash& pkhash, bool is_tes
 }
 
 template <typename ProTx>
-static bool CheckHashSig(const ProTx& proTx, const CBLSPublicKey& pubKey, const BLSScheme scheme,
-                         TxValidationState& state)
+static bool CheckHashSig(const ProTx& proTx, const CBLSSignature& sig, const CBLSPublicKey& pubKey,
+                         const BLSScheme scheme, TxValidationState& state)
 {
-    if (!proTx.sig.VerifyInsecure(pubKey, ::SerializeSigHash(proTx), scheme)) {
+    if (!sig.VerifyInsecure(pubKey, ::SerializeSigHash(proTx), scheme)) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-sig");
     }
     return true;
 }
 
 template <typename ProTx>
+static bool CheckHashSig(const ProTx& proTx, const bls24::EncodedSignature& sig, const bls24::EncodedPublicKey& pubKey,
+                         TxValidationState& state)
+{
+    if (!sig.IsValid() || !pubKey.IsValid() ||
+        !dashpay::pkc::Bls24Context::get().verify_digest(*pubKey.Get(), bls24::DigestOf(::SerializeSigHash(proTx)), *sig.Get())) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-sig");
+    }
+    return true;
+}
+
+//! Quorums on BLS24-509 add up the keys and signatures of their members, which is sound only for keys proven this way
+static bool CheckPossession(const ProvenOperatorKey& key, TxValidationState& state)
+{
+    if (!key.IsProven()) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-bls24-pop");
+    }
+    return true;
+}
+
+template <typename ProTx>
 std::optional<ProTx> GetValidatedPayload(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
-                                         const Consensus::Params& consensus_params, bool is_v24_active,
+                                         const Consensus::Params& consensus_params, const SpecialTxRules& rules,
                                          TxValidationState& state)
 {
     if (tx.nType != ProTx::SPECIALTX_TYPE) {
@@ -1397,8 +1502,10 @@ std::optional<ProTx> GetValidatedPayload(const CTransaction& tx, gsl::not_null<c
         return std::nullopt;
     }
     const bool is_v19_active{DeploymentActiveAfter(pindexPrev, consensus_params, Consensus::DEPLOYMENT_V19)};
-    if (opt_ptx->nVersion > ProTxVersion::GetMax(is_v19_active, is_v24_active, /*is_bls24=*/false)) {
-        state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version");
+    if (opt_ptx->nVersion > ProTxVersion::GetMax(is_v19_active, rules.v24, rules.bls24)) {
+        // It may be active at the tip of the peer that relayed it
+        const bool not_active_yet{opt_ptx->nVersion == ProTxVersion::BLS24};
+        state.Invalid(not_active_yet ? TxValidationResult::TX_BAD_SPECIAL : TxValidationResult::TX_CONSENSUS, "bad-protx-version");
         return std::nullopt;
     }
     if (!opt_ptx->IsTriviallyValid(state)) {
@@ -1436,7 +1543,7 @@ bool CheckProRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pin
                    const CCoinsViewCache& view, const Consensus::Params& consensus_params, SpecialTxRules rules,
                    TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProRegTx>(tx, pindexPrev, consensus_params, rules.v24, state);
+    const auto opt_ptx = GetValidatedPayload<CProRegTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1445,6 +1552,10 @@ bool CheckProRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pin
     // No longer allow legacy scheme masternode registration
     if (rules.v24 && opt_ptx->nVersion < ProTxVersion::BasicBLS) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version-disallowed");
+    }
+    // Nor one without a BLS24-509 key
+    if (rules.bls24 && opt_ptx->nVersion < ProTxVersion::BLS24) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-version-disallowed");
     }
 
     if (opt_ptx->nType == MnType::Evo && !rules.evo_shares) {
@@ -1560,6 +1671,9 @@ bool CheckProRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pin
         if (rules.v24 && mnList.HasOperatorKeyUnderAnyScheme(opt_ptx->pubKeyOperator.Get(), /*self=*/uint256())) {
             return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
         }
+        if (mnList.HasOperatorKeyBls24(opt_ptx->operatorKeyBls24.pubKey, /*self=*/uint256())) {
+            return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
+        }
 
         // never allow duplicate platformNodeIds for EvoNodes
         if (opt_ptx->nType == MnType::Evo) {
@@ -1604,6 +1718,10 @@ bool CheckProRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pin
             }
         }
     }
+    if (check_sigs && opt_ptx->nVersion >= ProTxVersion::BLS24 && !CheckPossession(opt_ptx->operatorKeyBls24, state)) {
+        // pass the state returned by the function above
+        return false;
+    }
 
     return true;
 }
@@ -1612,7 +1730,7 @@ bool CheckProUpServTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> 
                       CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                       TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProUpServTx>(tx, pindexPrev, consensus_params, rules.v24, state);
+    const auto opt_ptx = GetValidatedPayload<CProUpServTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1643,6 +1761,10 @@ bool CheckProUpServTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> 
         return false;
     }
 
+    if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_ptx)}) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, reason);
+    }
+
     // From ExtAddr on the Platform ports live in netInfo and are never derived from the scalar fields,
     // so an EvoNode service update has to spell them out
     if (rules.v24 && opt_ptx->nType == MnType::Evo && opt_ptx->nVersion < ProTxVersion::ExtAddr) {
@@ -1663,6 +1785,10 @@ bool CheckProUpServTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> 
     // out of block assembly, so reject the migration cleanly here.
     if (rules.v24 && IsSchemeMigration(dmn->pdmnState->nVersion, opt_ptx->nVersion) &&
         mnList.HasOperatorKeyUnderAnyScheme(dmn->pdmnState->pubKeyOperator.Get(), /*self=*/opt_ptx->proTxHash)) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
+    }
+    if (opt_ptx->operatorKeyBls24 &&
+        mnList.HasOperatorKeyBls24(opt_ptx->operatorKeyBls24->pubKey, /*self=*/opt_ptx->proTxHash)) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
     }
 
@@ -1706,7 +1832,22 @@ bool CheckProUpServTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> 
         // pass the state returned by the function above
         return false;
     }
-    if (check_sigs && !CheckHashSig(*opt_ptx, dmn->pdmnState->pubKeyOperator.Get(), rules.bls_scheme, state)) {
+    if (!check_sigs) return true;
+    if (opt_ptx->nVersion < ProTxVersion::BLS24 || opt_ptx->operatorKeyBls24) {
+        if (!CheckHashSig(*opt_ptx, opt_ptx->sig, dmn->pdmnState->pubKeyOperator.Get(), rules.bls_scheme, state)) {
+            // pass the state returned by the function above
+            return false;
+        }
+    }
+    if (opt_ptx->nVersion >= ProTxVersion::BLS24) {
+        // The first key signs its own registration too, so that a proof seen elsewhere can't be used here
+        const auto& key{opt_ptx->operatorKeyBls24 ? opt_ptx->operatorKeyBls24->pubKey : dmn->pdmnState->pubKeyOperatorBls24};
+        if (!CheckHashSig(*opt_ptx, opt_ptx->sigBls24, key, state)) {
+            // pass the state returned by the function above
+            return false;
+        }
+    }
+    if (opt_ptx->operatorKeyBls24 && !CheckPossession(*opt_ptx->operatorKeyBls24, state)) {
         // pass the state returned by the function above
         return false;
     }
@@ -1718,7 +1859,7 @@ bool CheckProUpRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
                      const CCoinsViewCache& view, const Consensus::Params& consensus_params, SpecialTxRules rules,
                      TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProUpRegTx>(tx, pindexPrev, consensus_params, rules.v24, state);
+    const auto opt_ptx = GetValidatedPayload<CProUpRegTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1741,13 +1882,26 @@ bool CheckProUpRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
         return false;
     }
 
+    const bool key_changed{dmn->pdmnState->IsOperatorChange(opt_ptx->pubKeyOperator, opt_ptx->operatorKeyBls24)};
+    if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_ptx)}) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, reason);
+    }
+    // A new operator is a new registration as far as the ratchet goes. One revoked earlier in the same block is not
+    // new here: the update brings it back as it was
+    if (rules.bls24 && key_changed && opt_ptx->nVersion < ProTxVersion::BLS24) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-version-disallowed");
+    }
+    if (opt_ptx->operatorKeyBls24 &&
+        mnList.HasOperatorKeyBls24(opt_ptx->operatorKeyBls24->pubKey, /*self=*/opt_ptx->proTxHash)) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
+    }
+
     // This update moves the masternode's operator key to a new unique-property slot when it either
     // rotates the key or crosses the legacy->basic scheme boundary (which re-encodes the key). Reject
     // if that target slot is already held by another masternode -- under either encoding -- so the
     // re-key in UpdateMN() cannot collide and throw out of block assembly. Scoped to those two cases
     // so a pre-existing cross-scheme pair's non-migrating routine update is not blocked.
     if (rules.v24) {
-        const bool key_changed{!(opt_ptx->pubKeyOperator == dmn->pdmnState->pubKeyOperator)};
         const bool migrating{IsSchemeMigration(dmn->pdmnState->nVersion, opt_ptx->nVersion)};
         if ((key_changed || migrating) &&
             mnList.HasOperatorKeyUnderAnyScheme(opt_ptx->pubKeyOperator.Get(), /*self=*/opt_ptx->proTxHash)) {
@@ -1759,6 +1913,7 @@ bool CheckProUpRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
         // BuildNewListFromBlock would reject the block this transaction is placed in.
         if (!key_changed) {
             CDeterministicMNState new_state{*dmn->pdmnState};
+            if (opt_ptx->operatorKeyBls24) new_state.pubKeyOperatorBls24 = opt_ptx->operatorKeyBls24->pubKey;
             BlockValidationState migration_state;
             if (!SetStateVersion(new_state, std::max<uint16_t>(dmn->pdmnState->nVersion, opt_ptx->nVersion), dmn->nType,
                                  consensus_params, migration_state)) {
@@ -1812,6 +1967,10 @@ bool CheckProUpRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
         // pass the state returned by the function above
         return false;
     }
+    if (check_sigs && opt_ptx->operatorKeyBls24 && !CheckPossession(*opt_ptx->operatorKeyBls24, state)) {
+        // pass the state returned by the function above
+        return false;
+    }
 
     return true;
 }
@@ -1820,7 +1979,7 @@ bool CheckProUpRevTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
                      CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                      TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProUpRevTx>(tx, pindexPrev, consensus_params, rules.v24, state);
+    const auto opt_ptx = GetValidatedPayload<CProUpRevTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1837,11 +1996,18 @@ bool CheckProUpRevTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
         return false;
     }
 
+    if (const char* reason{RatchetViolation(*dmn->pdmnState, *opt_ptx)}) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, reason);
+    }
+
     if (!CheckInputsHash(tx, *opt_ptx, state)) {
         // pass the state returned by the function above
         return false;
     }
-    if (check_sigs && !CheckHashSig(*opt_ptx, dmn->pdmnState->pubKeyOperator.Get(), rules.bls_scheme, state)) {
+    if (!check_sigs) return true;
+    if (opt_ptx->nVersion >= ProTxVersion::BLS24
+            ? !CheckHashSig(*opt_ptx, opt_ptx->sigBls24, dmn->pdmnState->pubKeyOperatorBls24, state)
+            : !CheckHashSig(*opt_ptx, opt_ptx->sig, dmn->pdmnState->pubKeyOperator.Get(), rules.bls_scheme, state)) {
         // pass the state returned by the function above
         return false;
     }
@@ -1850,10 +2016,10 @@ bool CheckProUpRevTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
 }
 
 bool CheckProUpShareTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
-                       CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, bool is_v24_active,
+                       CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                        TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProUpShareTx>(tx, pindexPrev, consensus_params, is_v24_active, state);
+    const auto opt_ptx = GetValidatedPayload<CProUpShareTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1904,10 +2070,9 @@ bool CheckProUpShareTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*>
 
 bool CheckProUpSharedRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
                            CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params,
-                           bool is_v24_active, TxValidationState& state, bool check_sigs)
+                           SpecialTxRules rules, TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProUpSharedRegTx>(tx, pindexPrev, consensus_params, is_v24_active,
-                                                                state);
+    const auto opt_ptx = GetValidatedPayload<CProUpSharedRegTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;
@@ -1923,6 +2088,18 @@ bool CheckProUpSharedRegTx(const CTransaction& tx, gsl::not_null<const CBlockInd
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-proupsharedreg-not-shared");
     }
 
+    const bool raises{opt_ptx->nVersion >= CProUpSharedRegTx::BLS24_VERSION};
+    if (raises && !rules.bls24) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-proupsharedreg-version");
+    }
+    if (const char* reason{RatchetViolation(mnState, *opt_ptx)}) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, reason);
+    }
+    // As for the ordinary registrar update, a new operator has a BLS24-509 key
+    if (rules.bls24 && !raises && mnState.IsOperatorChange(opt_ptx->pubKeyOperator, opt_ptx->operatorKeyBls24)) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-version-disallowed");
+    }
+
     // A shared registrar update requires unanimity: one signature per share, in share order
     if (opt_ptx->vchSigs.size() != mnState.shares.size()) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-proupsharedreg-sig-count");
@@ -1931,6 +2108,11 @@ bool CheckProUpSharedRegTx(const CTransaction& tx, gsl::not_null<const CBlockInd
     // Same rule as the ordinary registrar path: the legacy and basic encodings of one BLS key
     // occupy different unique-property slots, so probe both
     if (mnList.HasOperatorKeyUnderAnyScheme(opt_ptx->pubKeyOperator.Get(), /*self=*/opt_ptx->proTxHash)) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
+    }
+
+    if (opt_ptx->operatorKeyBls24 &&
+        mnList.HasOperatorKeyBls24(opt_ptx->operatorKeyBls24->pubKey, /*self=*/opt_ptx->proTxHash)) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-dup-key");
     }
 
@@ -1950,6 +2132,10 @@ bool CheckProUpSharedRegTx(const CTransaction& tx, gsl::not_null<const CBlockInd
                                                                         opt_ptx->vchSigs[i], strError)) {
                 return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-proupsharedreg-sig");
             }
+        }
+        if (opt_ptx->operatorKeyBls24 && !CheckPossession(*opt_ptx->operatorKeyBls24, state)) {
+            // pass the state returned by the function above
+            return false;
         }
     }
 
@@ -2070,10 +2256,10 @@ bool CheckProDisTxForList(const CTransaction& tx, const CProDisTx& ptx, const CD
 }
 
 bool CheckProDisTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
-                   CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, bool is_v24_active,
+                   CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                    TxValidationState& state, bool check_sigs)
 {
-    const auto opt_ptx = GetValidatedPayload<CProDisTx>(tx, pindexPrev, consensus_params, is_v24_active, state);
+    const auto opt_ptx = GetValidatedPayload<CProDisTx>(tx, pindexPrev, consensus_params, rules, state);
     if (!opt_ptx) {
         // pass the state returned by the function above
         return false;

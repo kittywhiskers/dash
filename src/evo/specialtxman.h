@@ -66,6 +66,8 @@ struct SpecialTxRules {
     CCbTx::Version cbtx_version{CCbTx::Version::MERKLE_ROOT_MNLIST};
     //! An EHF signal must be signed by one of the keepOldConnections newest quorums of llmqTypeMnhf (DEPLOYMENT_PQAI)
     bool ehf_recent_quorum{false};
+    //! Provider transactions of ProTxVersion::BLS24, below which nothing registers or takes a new operator (DEPLOYMENT_PQAI)
+    bool bls24{false};
     //! Scheme for operator signatures in provider transactions. Commitment signatures are derived
     //! by the quorum block processor from BLSSchemeAfter.
     BLSScheme bls_scheme{BLSScheme::Basic};
@@ -259,7 +261,7 @@ private:
  */
 template <typename ProTx>
 std::optional<ProTx> GetValidatedPayload(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
-                                         const Consensus::Params& consensus_params, bool is_v24_active,
+                                         const Consensus::Params& consensus_params, const SpecialTxRules& rules,
                                          TxValidationState& state);
 
 /** Validates the bestCLSignature / bestCLHeightDiff fields embedded in a CbTx payload. */
@@ -280,14 +282,14 @@ bool CheckProUpRevTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> p
                      CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                      TxValidationState& state, bool check_sigs);
 bool CheckProDisTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev, CDeterministicMNManager& dmnman,
-                   const Consensus::Params& consensus_params, bool is_v24_active, TxValidationState& state,
+                   const Consensus::Params& consensus_params, SpecialTxRules rules, TxValidationState& state,
                    bool check_sigs);
 bool CheckProUpShareTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
-                       CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, bool is_v24_active,
+                       CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params, SpecialTxRules rules,
                        TxValidationState& state, bool check_sigs);
 bool CheckProUpSharedRegTx(const CTransaction& tx, gsl::not_null<const CBlockIndex*> pindexPrev,
                            CDeterministicMNManager& dmnman, const Consensus::Params& consensus_params,
-                           bool is_v24_active, TxValidationState& state, bool check_sigs);
+                           SpecialTxRules rules, TxValidationState& state, bool check_sigs);
 /** Full ProDisTx validation against a given masternode list and spend height. The masternode must
  *  already be in the list at the previous block: registering and dissolving a shared masternode in
  *  the same block is deliberately invalid, which lets block validation reuse the mempool path. */

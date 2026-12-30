@@ -581,7 +581,7 @@ bool CProUpShareTx::IsTriviallyValid(TxValidationState& state) const
 
 bool CProUpSharedRegTx::IsTriviallyValid(TxValidationState& state) const
 {
-    if (nVersion == 0 || nVersion > CURRENT_VERSION) {
+    if (nVersion == 0 || nVersion > BLS24_VERSION) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-proupsharedreg-version");
     }
     if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull() ||

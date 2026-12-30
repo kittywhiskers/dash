@@ -5267,6 +5267,252 @@ BOOST_AUTO_TEST_CASE(evodb_repair_results)
     BOOST_CHECK(result.verification_errors[0].find(missing_msg) != std::string::npos);
 }
 
+//! The chain of TestChainV24SignalBeforeV19Setup, with DEPLOYMENT_PQAI in force from height 150
+struct TestChainBls24Setup : public TestMNChainSetup, public ProviderTxBuilder {
+    TestChainBls24Setup() :
+        TestMNChainSetup(124,
+                         {"-dip3params=109:120", "-testactivationheight=v19@130", "-testactivationheight=v20@130",
+                          "-testactivationheight=mn_rr@141", "-testactivationheight=v24@140",
+                          "-vbparams=pqai:1598888070:9999999999:150:1:1:1:5:0"}),
+        ProviderTxBuilder(chainman, utxos, coinbaseKey)
+    {
+    }
+
+    void MineToBls24()
+    {
+        while (!WITH_LOCK(::cs_main, return TipRules(chainman).bls24)) ProcessBlock();
+    }
+
+    Node RegisterNode(uint16_t version, int port)
+    {
+        Node node{.op = Operator::Make()};
+        node.owner.MakeNewKey(true);
+        const auto tx{Register(version, port, node.owner, node.op,
+                               version >= ProTxVersion::BLS24 ? std::optional{node.op.Proven()} : std::nullopt)};
+        node.hash = tx.GetHash();
+        BOOST_REQUIRE_EQUAL(Check(tx), "");
+        ProcessBlock({tx});
+        BOOST_REQUIRE_EQUAL(State(node).nVersion, version);
+        return node;
+    }
+
+    //! The reject reason of the transaction on its own, in the next block
+    std::string Check(const CMutableTransaction& tx)
+    {
+        LOCK(::cs_main);
+        TxValidationState state;
+        chainman.ActiveEvo().special_tx->CheckSpecialTx(CTransaction(tx), chainman.ActiveChain().Tip(), TipRules(chainman),
+                                                        chainman.ActiveChainstate().CoinsTip(), /*check_sigs=*/true, state);
+        // The coins of a refused one are free for the next
+        for (const auto& txin : state.IsInvalid() ? tx.vin : std::vector<CTxIn>{}) {
+            Coin coin;
+            if (chainman.ActiveChainstate().CoinsTip().GetCoin(txin.prevout, coin)) {
+                utxos.try_emplace(txin.prevout, coin);
+            }
+        }
+        // Such a reason depends on the tip, so a peer with another one is not punished for it
+        const std::string reason{state.GetRejectReason()};
+        if (reason.starts_with("bad-protx-version") || reason.starts_with("bad-protx-bls24-key-") || reason == "bad-proupsharedreg-version") {
+            BOOST_CHECK(state.GetResult() == TxValidationResult::TX_BAD_SPECIAL);
+        }
+        return state.GetRejectReason();
+    }
+
+    //! The reject reason of the transactions in this order, as part of a block
+    std::string Apply(const std::vector<CMutableTransaction>& txs)
+    {
+        CBlock block;
+        block.vtx.push_back(MakeTransactionRef(CMutableTransaction{})); // skipped as the coinbase
+        for (const auto& tx : txs) block.vtx.push_back(MakeTransactionRef(tx));
+        BlockValidationState state;
+        CDeterministicMNList list;
+        LOCK(::cs_main);
+        chainman.ActiveEvo().special_tx->RebuildListFromBlock(block, chainman.ActiveChain().Tip(), /*is_v24_active=*/true,
+                                                              dmnman.GetListAtChainTip(), chainman.ActiveChainstate().CoinsTip(),
+                                                              /*debugLogs=*/false, state, list);
+        return state.GetRejectReason();
+    }
+
+    template <typename AnyNode>
+    const CDeterministicMNState& State(const AnyNode& node)
+    {
+        const auto dmn{dmnman.GetListAtChainTip().GetMN(node.hash)};
+        BOOST_REQUIRE(dmn);
+        return *dmn->pdmnState;
+    }
+
+    void Mine(const CMutableTransaction& tx)
+    {
+        BOOST_REQUIRE_EQUAL(Check(tx), "");
+        const auto before{dmnman.GetListAtChainTip()};
+        ProcessBlock({tx});
+        BOOST_REQUIRE(WITH_LOCK(::cs_main, return chainman.ActiveChainstate().CoinsTip().HaveCoin(COutPoint{tx.GetHash(), 0})));
+        const auto after{dmnman.GetListAtChainTip()};
+        CheckListRoundTrips(dmnman, "after " + tx.GetHash().ToString());
+        DataStream ds{};
+        ds << before.BuildDiff(after);
+        CDeterministicMNListDiff diff;
+        ds >> diff;
+        auto rebuilt{before};
+        rebuilt.ApplyDiff(Tip(), diff);
+        BOOST_CHECK(rebuilt.IsEqual(after));
+    }
+};
+
+BOOST_AUTO_TEST_CASE(bls24_operator_key_ratchet)
+{
+    TestChainBls24Setup setup;
+    using Operator = TestChainBls24Setup::Operator;
+    constexpr auto V1{ProTxVersion::LegacyBLS}, V2{ProTxVersion::BasicBLS}, V3{ProTxVersion::ExtAddr}, V4{ProTxVersion::BLS24};
+    const Operator other{Operator::Make()};
+
+    std::vector<TestChainBls24Setup::Node> old_nodes{setup.RegisterNode(V1, 21001)};
+    setup.MineToV19();
+    old_nodes.push_back(setup.RegisterNode(V2, 21002));
+    setup.MineToV24();
+    old_nodes.push_back(setup.RegisterNode(V3, 21003));
+    const auto staying{setup.RegisterNode(V3, 21004)};
+    const auto raised_by_owner{setup.RegisterNode(V3, 21005)};
+    TestChainBls24Setup::SharedNode shared{.owners = std::vector<CKey>(2), .op = Operator::Make()};
+    for (auto& share_owner : shared.owners) share_owner.MakeNewKey(true);
+    const auto shared_registration{setup.RegisterShared(V3, 21007, shared.owners, shared.op, std::nullopt)};
+    shared.hash = shared_registration.GetHash();
+    setup.Mine(shared_registration);
+    BOOST_REQUIRE(setup.State(shared).IsShared());
+    constexpr auto SHARED_OLD{CProUpSharedRegTx::CURRENT_VERSION}, SHARED_V4{CProUpSharedRegTx::BLS24_VERSION};
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateSharedRegistrar(shared, SHARED_V4, shared.op.bls12, shared.op.Proven())),
+                      "bad-proupsharedreg-version");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(staying.hash, V4, 21004, staying.op.bls12, staying.op.bls24, staying.op.Proven())),
+                      "bad-protx-version");
+    setup.MineToBls24();
+
+    // A registration has both keys
+    CKey owner;
+    owner.MakeNewKey(true);
+    ProvenOperatorKey unproven{other.Proven()};
+    unproven.proof = staying.op.Proven().proof;
+    BOOST_CHECK_EQUAL(setup.Check(setup.Register(V3, 21100, owner, other, std::nullopt)), "bad-protx-version-disallowed");
+    BOOST_CHECK_EQUAL(setup.Check(setup.Register(V4, 21100, owner, other, std::nullopt)), "bad-protx-key-null");
+    BOOST_CHECK_EQUAL(setup.Check(setup.Register(V4, 21100, owner, other, unproven)), "bad-protx-bls24-pop");
+    const auto registered{setup.RegisterNode(V4, 21006)};
+    BOOST_CHECK(setup.State(registered).pubKeyOperatorBls24 == bls24::EncodedPublicKey{registered.op.bls24->public_key()});
+    BOOST_CHECK_EQUAL(setup.Check(setup.Register(V4, 21100, owner, other, registered.op.Proven())), "bad-protx-dup-key");
+
+    // A masternode of any older version is raised by its operator, with a key that nobody else has shown to have
+    int port{21001};
+    for (const auto& node : old_nodes) {
+        const auto& [bls12, bls24]{node.op};
+        const uint16_t version{static_cast<uint16_t>(setup.State(node).nVersion)};
+        const uint16_t old_version{std::max<uint16_t>(version, V2)};
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, bls12, bls24, std::nullopt)), "bad-protx-bls24-key-missing");
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, bls12, other.bls24, node.op.Proven())), "bad-protx-sig");
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, other.bls12, bls24, node.op.Proven())), "bad-protx-sig");
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, bls12, other.bls24, unproven)), "bad-protx-bls24-pop");
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, bls12, registered.op.bls24, registered.op.Proven())),
+                          "bad-protx-dup-key");
+        BOOST_CHECK_EQUAL(setup.Check(setup.Revoke(node.hash, V4, bls24)), "bad-protx-version-disallowed");
+
+        const auto raise{setup.UpdateService(node.hash, V4, port, bls12, bls24, node.op.Proven())};
+        const auto old_service{setup.UpdateService(node.hash, old_version, port, bls12, bls24, std::nullopt)};
+        const auto old_registrar{setup.UpdateRegistrar(node, old_version, bls12, std::nullopt)};
+        const auto old_revoke{setup.Revoke(node.hash, old_version, bls12)};
+        for (const auto& old : {old_service, old_registrar, old_revoke}) {
+            BOOST_CHECK_EQUAL(setup.Check(old), "");
+            BOOST_CHECK_EQUAL(setup.Apply({raise, old}), "bad-protx-version-downgrade");
+        }
+        BOOST_CHECK_EQUAL(setup.Apply({old_service, raise}), "");
+        BOOST_CHECK_EQUAL(setup.Apply({raise, setup.UpdateRegistrar(node, V4, other.bls12, other.Proven())}), "");
+        BOOST_CHECK_EQUAL(setup.Apply({raise, raise}), "bad-protx-bls24-key-set");
+
+        setup.Mine(raise);
+        BOOST_CHECK_EQUAL(setup.State(node).nVersion, V4);
+        BOOST_CHECK(!setup.State(node).IsBanned());
+        BOOST_CHECK(setup.State(node).pubKeyOperator.Get() == bls12.GetPublicKey());
+        BOOST_CHECK(setup.State(node).pubKeyOperatorBls24 == bls24::EncodedPublicKey{bls24->public_key()});
+
+        // The BLS12-381 key alone has no authority from here on
+        for (const auto& old : {old_service, old_registrar, old_revoke}) {
+            BOOST_CHECK_EQUAL(setup.Check(old), "bad-protx-version-downgrade");
+        }
+        BOOST_CHECK_EQUAL(setup.Check(raise), "bad-protx-bls24-key-set");
+        BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, port, bls12, other.bls24, std::nullopt)), "bad-protx-sig");
+        BOOST_CHECK_EQUAL(setup.Check(setup.Revoke(node.hash, V4, other.bls24)), "bad-protx-sig");
+        setup.Mine(setup.UpdateService(node.hash, V4, port, bls12, bls24, std::nullopt));
+        ++port;
+    }
+
+    // The owner keeps the operator, or appoints another with both keys
+    const auto& node{old_nodes.front()};
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(node, V4, other.bls12, std::nullopt)), "bad-protx-bls24-key-missing");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(node, V4, node.op.bls12, unproven)), "bad-protx-bls24-pop");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(node, V4, node.op.bls12, registered.op.Proven())), "bad-protx-dup-key");
+    setup.Mine(setup.UpdateRegistrar(node, V4, node.op.bls12, std::nullopt));
+    BOOST_CHECK(!setup.State(node).IsBanned());
+    setup.Mine(setup.UpdateRegistrar(node, V4, node.op.bls12, node.op.Proven()));
+    BOOST_CHECK(!setup.State(node).IsBanned());
+    setup.Mine(setup.UpdateRegistrar(node, V4, node.op.bls12, other.Proven()));
+    BOOST_CHECK(setup.State(node).IsBanned());
+    BOOST_CHECK_EQUAL(setup.State(node).nVersion, V4);
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, 21001, node.op.bls12, node.op.bls24, std::nullopt)), "bad-protx-sig");
+    setup.Mine(setup.UpdateService(node.hash, V4, 21001, node.op.bls12, other.bls24, std::nullopt));
+    BOOST_CHECK(!setup.State(node).IsBanned());
+
+    // A revocation takes both keys and not the version
+    setup.Mine(setup.Revoke(node.hash, V4, other.bls24));
+    BOOST_CHECK_EQUAL(setup.State(node).nVersion, V4);
+    BOOST_CHECK(!setup.State(node).HasOperatorKey());
+    BOOST_CHECK(!setup.State(node).HasOperatorKeyBls24());
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateService(node.hash, V4, 21001, node.op.bls12, other.bls24, std::nullopt)), "bad-protx-sig");
+    BOOST_CHECK_EQUAL(setup.Check(setup.Revoke(node.hash, V4, other.bls24)), "bad-protx-sig");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(node, V3, other.bls12, std::nullopt)), "bad-protx-version-downgrade");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(node, V4, other.bls12, std::nullopt)), "bad-protx-bls24-key-missing");
+    setup.Mine(setup.UpdateRegistrar(node, V4, other.bls12, other.Proven()));
+    setup.Mine(setup.UpdateService(node.hash, V4, 21001, other.bls12, other.bls24, std::nullopt));
+    BOOST_CHECK(!setup.State(node).IsBanned());
+
+    // One that is not raised goes on as before, except that it takes no new operator without the key
+    const Operator third{Operator::Make()};
+    setup.Mine(setup.UpdateService(staying.hash, V3, 21004, staying.op.bls12, staying.op.bls24, std::nullopt));
+    setup.Mine(setup.UpdateRegistrar(staying, V3, staying.op.bls12, std::nullopt));
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(staying, V3, third.bls12, std::nullopt)), "bad-protx-version-disallowed");
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(staying, V4, staying.op.bls12, std::nullopt)), "bad-protx-bls24-key-missing");
+    const auto revoke{setup.Revoke(staying.hash, V3, staying.op.bls12)};
+    // Both in one block leave the operator as it was
+    BOOST_CHECK_EQUAL(setup.Apply({revoke, setup.UpdateRegistrar(staying, V3, staying.op.bls12, std::nullopt)}), "");
+    setup.Mine(revoke);
+    BOOST_CHECK_EQUAL(setup.State(staying).nVersion, V3);
+    BOOST_CHECK_EQUAL(setup.Check(setup.UpdateRegistrar(staying, V3, third.bls12, std::nullopt)), "bad-protx-version-disallowed");
+    setup.Mine(setup.UpdateRegistrar(staying, V4, third.bls12, third.Proven()));
+    BOOST_CHECK_EQUAL(setup.State(staying).nVersion, V4);
+
+    // The owner may be the one to name the first key of an operator that stays
+    setup.Mine(setup.UpdateRegistrar(raised_by_owner, V4, raised_by_owner.op.bls12, raised_by_owner.op.Proven()));
+    BOOST_CHECK_EQUAL(setup.State(raised_by_owner).nVersion, V4);
+    BOOST_CHECK(!setup.State(raised_by_owner).IsBanned());
+
+    // The owners of a shared one have to agree, and are bound by the same rules
+    const auto update_shared = [&](uint16_t version, const CBLSSecretKey& bls12, const std::optional<ProvenOperatorKey>& key) {
+        return setup.UpdateSharedRegistrar(shared, version, bls12, key);
+    };
+    ProvenOperatorKey unproven_shared{shared.op.Proven()};
+    unproven_shared.proof = other.Proven().proof;
+    BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_OLD, third.bls12, std::nullopt)), "bad-protx-version-disallowed");
+    BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_V4, shared.op.bls12, std::nullopt)), "bad-protx-bls24-key-missing");
+    BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_V4, shared.op.bls12, unproven_shared)), "bad-protx-bls24-pop");
+    BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_V4, shared.op.bls12, registered.op.Proven())), "bad-protx-dup-key");
+    const auto old_shared{update_shared(SHARED_OLD, shared.op.bls12, std::nullopt)};
+    const auto raise_shared{update_shared(SHARED_V4, shared.op.bls12, shared.op.Proven())};
+    BOOST_CHECK_EQUAL(setup.Check(old_shared), "");
+    BOOST_CHECK_EQUAL(setup.Apply({old_shared, raise_shared}), "");
+    BOOST_CHECK_EQUAL(setup.Apply({raise_shared, old_shared}), "bad-protx-version-downgrade");
+    setup.Mine(raise_shared);
+    BOOST_CHECK_EQUAL(setup.State(shared).nVersion, V4);
+    BOOST_CHECK(!setup.State(shared).IsBanned());
+    BOOST_CHECK(setup.State(shared).pubKeyOperatorBls24 == bls24::EncodedPublicKey{shared.op.bls24->public_key()});
+    BOOST_CHECK_EQUAL(setup.Check(old_shared), "bad-protx-version-downgrade");
+    BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_V4, shared.op.bls12, std::nullopt)), "");
+}
+
 BOOST_AUTO_TEST_CASE(field_bit_migration_validation)
 {
     // Test individual field mappings for ALL 19 fields

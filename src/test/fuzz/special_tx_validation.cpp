@@ -165,6 +165,7 @@ FUZZ_TARGET(special_tx_validation, .init = initialize_special_tx_validation)
     rules.v24 = fuzzed_data_provider.ConsumeBool();
     rules.evo_shares = fuzzed_data_provider.ConsumeBool();
     rules.ipv4_optional = fuzzed_data_provider.ConsumeBool();
+    rules.bls24 = rules.v24 && fuzzed_data_provider.ConsumeBool();
     const bool check_sigs = fuzzed_data_provider.ConsumeBool();
 
     LOCK(cs_main);
