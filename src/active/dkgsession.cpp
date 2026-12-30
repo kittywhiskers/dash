@@ -954,10 +954,12 @@ std::vector<CFinalCommitment> ActiveDKGSession<Curve>::FinalizeCommitments()
         t1.stop();
 
         cxxtimer::Timer t2(true);
-        if (!fqc.quorumSig.Recover(thresholdSigs, signerIds)) {
+        Signature quorumSig;
+        if (!quorumSig.Recover(thresholdSigs, signerIds)) {
             logger.Batch("failed to recover quorum sig");
             continue;
         }
+        fqc.quorumSig = quorumSig;
         t2.stop();
 
         cxxtimer::Timer t3(true);
@@ -1007,8 +1009,8 @@ CFinalCommitment ActiveDKGSession<Curve>::FinalizeSingleCommitment()
     if (params.uses_plain_members_sig()) {
         fqc.membersSig = fqc.quorumSig;
     } else {
-        std::array sigs{fqc.quorumSig};
-        std::array keys{fqc.quorumPublicKey};
+        std::array sigs{fqc.quorumSig.Bls12()};
+        std::array keys{fqc.quorumPublicKey.Bls12()};
         fqc.membersSig = CBLSSignature::AggregateSecure(sigs, keys, commitmentHash);
     }
 

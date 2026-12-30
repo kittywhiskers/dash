@@ -584,8 +584,8 @@ BOOST_AUTO_TEST_CASE(bls_check_runs_under_the_scheme_it_was_given)
         const CBLSSignature members_sig{AggregateSecureBLS(sigs, pks, msg_hash, signed_scheme)};
         const auto build = [&](BLSScheme scheme) {
             std::vector<utils::BlsCheck> checks;
-            checks.emplace_back(sigs[0], std::vector<CBLSPublicKey>{pks[0]}, msg_hash, "quorum sig", scheme);
-            checks.emplace_back(members_sig, pks, msg_hash, "members sig", scheme);
+            checks.emplace_back(sigs[0], std::vector<QuorumPubKey>{pks[0]}, msg_hash, "quorum sig", scheme);
+            checks.emplace_back(members_sig, std::vector<QuorumPubKey>{pks.begin(), pks.end()}, msg_hash, "members sig", scheme);
             return checks;
         };
         const auto run = [&](std::vector<utils::BlsCheck> checks) {

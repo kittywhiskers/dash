@@ -785,7 +785,7 @@ public:
         if (!qc.quorumPublicKey.IsValid()) {
             return {};
         }
-        return {PlatformQuorumStatus::FOUND, qc.quorumPublicKey.ToByteVector()};
+        return {PlatformQuorumStatus::FOUND, qc.quorumPublicKey.Bls12().ToByteVector()};
     }
     std::vector<uint8_t> getInstantSendLock(const uint256& txid) override
     {

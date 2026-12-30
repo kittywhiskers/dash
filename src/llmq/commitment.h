@@ -6,6 +6,7 @@
 #define BITCOIN_LLMQ_COMMITMENT_H
 
 #include <bls/bls.h>
+#include <llmq/keys.h>
 #include <llmq/params.h>
 #include <util/helpers.h>
 
@@ -55,11 +56,11 @@ public:
     std::vector<bool> signers;
     std::vector<bool> validMembers;
 
-    CBLSPublicKey quorumPublicKey;
+    QuorumPubKey quorumPublicKey;
     uint256 quorumVvecHash;
 
-    CBLSSignature quorumSig; // recovered threshold sig of blockHash+validMembers+pubKeyHash+vvecHash
-    CBLSSignature membersSig; // aggregated member sig of blockHash+validMembers+pubKeyHash+vvecHash
+    QuorumSig quorumSig; // recovered threshold sig of blockHash+validMembers+pubKeyHash+vvecHash
+    QuorumSig membersSig; // aggregated member sig of blockHash+validMembers+pubKeyHash+vvecHash
 
 public:
     CFinalCommitment() = default;
@@ -74,6 +75,7 @@ public:
         return int(std::count(validMembers.begin(), validMembers.end(), true));
     }
 
+    //! bls12_scheme: the one in force for the block, for a commitment on BLS12-381
     bool VerifySignatureAsync(const llmq::UtilParameters& util_params,
                               CCheckQueueControl<utils::BlsCheck>* queue_control, BLSScheme scheme) const;
     //! std::nullopt skips signature verification; a value verifies signatures under that scheme.
@@ -81,7 +83,7 @@ public:
     bool VerifyNull(const Consensus::LLMQParams& llmq_params) const;
     bool VerifySizes(const Consensus::LLMQParams& params) const;
 
-    //! Legacy iff nVersion is one of the two legacy-BLS commitment versions.
+    //! The scheme of a commitment on BLS12-381, legacy iff nVersion is one of the two legacy-BLS commitment versions
     [[nodiscard]] constexpr BLSScheme GetBLSScheme() const
     {
         return nVersion == LEGACY_BLS_NON_INDEXED_QUORUM_VERSION || nVersion == LEGACY_BLS_INDEXED_QUORUM_VERSION
@@ -123,9 +125,9 @@ public:
             );
         }
         READWRITE(DYNBITSET(obj.signers), DYNBITSET(obj.validMembers),
-                  BLSEncoded(const_cast<CBLSPublicKey&>(obj.quorumPublicKey), obj.GetBLSScheme()), obj.quorumVvecHash,
-                  BLSEncoded(const_cast<CBLSSignature&>(obj.quorumSig), obj.GetBLSScheme()),
-                  BLSEncoded(const_cast<CBLSSignature&>(obj.membersSig), obj.GetBLSScheme()));
+                  AsType(obj.quorumPublicKey, obj.llmqType, obj.GetBLSScheme()), obj.quorumVvecHash,
+                  AsType(obj.quorumSig, obj.llmqType, obj.GetBLSScheme()),
+                  AsType(obj.membersSig, obj.llmqType, obj.GetBLSScheme()));
     }
 
 public:
@@ -181,7 +183,8 @@ public:
 bool CheckLLMQCommitment(const llmq::UtilParameters& util_params, const CFinalCommitmentTxPayload& qcTx, TxValidationState& state);
 
 uint256 BuildCommitmentHash(Consensus::LLMQType llmqType, const uint256& blockHash, const std::vector<bool>& validMembers,
-                            const CBLSPublicKey& pubKey, const uint256& vvecHash, BLSScheme pubkey_scheme);
+                            const QuorumPubKey& pubKey, const uint256& vvecHash,
+                            BLSScheme bls12_scheme = BLSScheme::Basic);
 
 } // namespace llmq
 

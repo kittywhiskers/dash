@@ -218,7 +218,7 @@ static bool CheckMNHFTxImpl(const node::BlockManager& blockman, const Consensus:
     }
 
     const llmq::SignHash signHash{llmqType, quorum->qc->quorumHash, mnhfTx.GetRequestId(), msgHash};
-    if (!mnhfTx.signal.sig.VerifyInsecure(quorum->qc->quorumPublicKey, signHash.Get())) {
+    if (!mnhfTx.signal.sig.VerifyInsecure(quorum->qc->quorumPublicKey.Bls12(), signHash.Get())) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-mnhf-invalid");
     }
 

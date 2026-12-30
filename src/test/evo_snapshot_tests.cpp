@@ -728,15 +728,15 @@ BOOST_FIXTURE_TEST_CASE(commitment_bls_wire_encoding_is_canonical, BasicTestingS
                       << qc.quorumHash;
                 if (indexed) bytes << qc.quorumIndex;
                 bytes << DYNBITSET(qc.signers) << DYNBITSET(qc.validMembers)
-                      << BLSEncoded(qc.quorumPublicKey,
+                      << AsType(qc.quorumPublicKey, qc.llmqType,
                                     opposite_field == 0
                                         ? (scheme == BLSScheme::Legacy ? BLSScheme::Basic : BLSScheme::Legacy)
                                         : scheme)
                       << qc.quorumVvecHash
-                      << BLSEncoded(qc.quorumSig, opposite_field == 1
+                      << AsType(qc.quorumSig, qc.llmqType, opposite_field == 1
                                                       ? (scheme == BLSScheme::Legacy ? BLSScheme::Basic : BLSScheme::Legacy)
                                                       : scheme)
-                      << BLSEncoded(qc.membersSig, opposite_field == 2
+                      << AsType(qc.membersSig, qc.llmqType, opposite_field == 2
                                                        ? (scheme == BLSScheme::Legacy ? BLSScheme::Basic : BLSScheme::Legacy)
                                                        : scheme)
                       << entry.mined_block_hash;

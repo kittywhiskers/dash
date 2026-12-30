@@ -12,7 +12,6 @@
 #include <llmq/params.h>
 #include <saltedhasher.h>
 
-#include <bls/scheme.h>
 #include <uint256.h>
 
 #include <gsl/pointers.h>

@@ -26,6 +26,7 @@
 #include <llmq/blockprocessor.h>
 #include <llmq/commitment.h>
 #include <llmq/params.h>
+#include <llmq/scheme.h>
 #include <llmq/utils.h>
 #include <logging.h>
 #include <pow.h>
@@ -707,9 +708,9 @@ BOOST_FIXTURE_TEST_CASE(single_signer_commitment_signatures, SingleSignerCommitm
         const uint256 hash = BuildCommitmentHash(type, qc.quorumHash, qc.validMembers, qc.quorumPublicKey,
                                                  qc.quorumVvecHash, BLSScheme::Basic);
         qc.quorumSig = operator_key.Sign(hash);
-        std::array sigs{qc.quorumSig};
-        std::array keys{qc.quorumPublicKey};
-        qc.membersSig = CBLSSignature::AggregateSecure(sigs, keys, hash);
+        const std::array sigs{qc.quorumSig};
+        const std::array keys{qc.quorumPublicKey};
+        qc.membersSig = KeyScheme::Get(type).AggregateMembersSig(sigs, keys, hash);
 
         const auto check = [&](const CFinalCommitment& commitment, bool expected) {
             BOOST_CHECK_EQUAL(commitment.Verify(util_params, BLSScheme::Basic), expected);

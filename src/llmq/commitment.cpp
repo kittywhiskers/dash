@@ -19,6 +19,7 @@
 #include <gsl/pointers.h>
 #include <hash.h>
 #include <llmq/params.h>
+#include <llmq/scheme.h>
 #include <logging.h>
 #include <node/blockstorage.h>
 #include <serialize.h>
@@ -51,8 +52,9 @@ CFinalCommitment::CFinalCommitment(const Consensus::LLMQParams& params, const ui
 
 bool CFinalCommitment::VerifySignatureAsync(const llmq::UtilParameters& util_params,
                                             CCheckQueueControl<utils::BlsCheck>* queue_control,
-                                            const BLSScheme scheme) const
+                                            const BLSScheme bls12_scheme) const
 {
+    const KeyScheme& keys{KeyScheme::Get(llmqType)};
     const auto& llmq_params_opt = util_params.m_chainman.GetConsensus().GetLLMQ(llmqType);
     if (!llmq_params_opt.has_value()) {
         LogPrint(BCLog::LLMQ, "CFinalCommitment -- q[%s] invalid llmqType=%d\n", quorumHash.ToString(),
@@ -75,7 +77,7 @@ bool CFinalCommitment::VerifySignatureAsync(const llmq::UtilParameters& util_par
     }
 
     uint256 commitmentHash = BuildCommitmentHash(llmq_params.type, quorumHash, validMembers, quorumPublicKey,
-                                                 quorumVvecHash, scheme);
+                                                 quorumVvecHash, bls12_scheme);
     if (LogAcceptDebug(BCLog::LLMQ)) {
         std::stringstream ss3;
         for (const auto& mn : members) {
@@ -86,27 +88,28 @@ bool CFinalCommitment::VerifySignatureAsync(const llmq::UtilParameters& util_par
     }
     if (llmq_params.uses_plain_members_sig()) {
         LogPrintf("pubkey operator: %s\n", members[0]->pdmnState->OperatorKey().ToString());
-        if (!membersSig.VerifyInsecure(members[0]->pdmnState->pubKeyOperator.Get(), commitmentHash, scheme)) {
+        if (!membersSig.VerifyInsecure(keys.OperatorKey(*members[0]->pdmnState), commitmentHash, bls12_scheme)) {
             LogPrint(BCLog::LLMQ, "CFinalCommitment -- q[%s] invalid member signature\n", quorumHash.ToString());
             return false;
         }
     } else {
-        std::vector<CBLSPublicKey> memberPubKeys;
+        std::vector<QuorumPubKey> memberPubKeys;
         for (const auto i : util::irange(members.size())) {
             if (!signers[i]) {
                 continue;
             }
-            memberPubKeys.emplace_back(members[i]->pdmnState->pubKeyOperator.Get());
+            // A signer without a key leaves one that is not valid, which fails the check
+            memberPubKeys.emplace_back(keys.OperatorKey(*members[i]->pdmnState));
         }
         std::string members_id_string{
             strprintf("CFinalCommitment -- q[%s] invalid aggregated members signature", quorumHash.ToString())};
         if (queue_control) {
             std::vector<utils::BlsCheck> vChecks;
-            vChecks.emplace_back(membersSig, memberPubKeys, commitmentHash, members_id_string, scheme,
+            vChecks.emplace_back(membersSig, memberPubKeys, commitmentHash, members_id_string, bls12_scheme,
                                  /*secure_aggregate=*/llmq_params.single_signer);
             queue_control->Add(std::move(vChecks));
         } else {
-            if (!membersSig.VerifySecureAggregated(memberPubKeys, commitmentHash, scheme)) {
+            if (!keys.VerifyMembersSig(membersSig, memberPubKeys, commitmentHash, bls12_scheme)) {
                 LogPrint(BCLog::LLMQ, "%s\n", members_id_string);
                 return false;
             }
@@ -115,12 +118,12 @@ bool CFinalCommitment::VerifySignatureAsync(const llmq::UtilParameters& util_par
     std::string qsig_id_string{strprintf("CFinalCommitment -- q[%s] invalid quorum signature", quorumHash.ToString())};
     if (queue_control) {
         std::vector<utils::BlsCheck> vChecks;
-        std::vector<CBLSPublicKey> public_keys;
+        std::vector<QuorumPubKey> public_keys;
         public_keys.push_back(quorumPublicKey);
-        vChecks.emplace_back(quorumSig, public_keys, commitmentHash, qsig_id_string, scheme);
+        vChecks.emplace_back(quorumSig, public_keys, commitmentHash, qsig_id_string, bls12_scheme);
         queue_control->Add(std::move(vChecks));
     } else {
-        if (!quorumSig.VerifyInsecure(quorumPublicKey, commitmentHash, scheme)) {
+        if (!quorumSig.VerifyInsecure(quorumPublicKey, commitmentHash, bls12_scheme)) {
             LogPrint(BCLog::LLMQ, "%s\n", qsig_id_string);
             return false;
         }
@@ -312,14 +315,14 @@ bool CheckLLMQCommitment(const llmq::UtilParameters& util_params, const CFinalCo
 }
 
 uint256 BuildCommitmentHash(Consensus::LLMQType llmqType, const uint256& blockHash,
-                            const std::vector<bool>& validMembers, const CBLSPublicKey& pubKey, const uint256& vvecHash,
-                            const BLSScheme pubkey_scheme)
+                            const std::vector<bool>& validMembers, const QuorumPubKey& pubKey, const uint256& vvecHash,
+                            const BLSScheme bls12_scheme)
 {
     HashWriter hw{};
     hw << llmqType;
     hw << blockHash;
     hw << DYNBITSET(validMembers);
-    pubKey.Serialize(hw, pubkey_scheme);
+    hw << AsType(pubKey, llmqType, bls12_scheme);
     hw << vvecHash;
     return hw.GetHash();
 }

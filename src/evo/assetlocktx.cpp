@@ -155,7 +155,7 @@ static bool VerifyAssetUnlockSig(const CAssetUnlockPayload& payload, const Conse
     const uint256 requestId = ::SerializeHash(std::make_pair(ASSET_UNLOCK_REQUESTID_PREFIX, payload.getIndex()));
 
     if (const llmq::SignHash signHash(llmqType, quorum->qc->quorumHash, requestId, msgHash);
-        payload.getQuorumSig().VerifyInsecure(quorum->qc->quorumPublicKey, signHash.Get())) {
+        payload.getQuorumSig().VerifyInsecure(quorum->qc->quorumPublicKey.Bls12(), signHash.Get())) {
         return true;
     }
 

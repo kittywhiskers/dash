@@ -4207,7 +4207,7 @@ MessageProcessingResult PeerManagerImpl::ProcessPlatformBanMessage(NodeId node, 
 
     auto signHash = llmq::SignHash(llmq_type, ban_msg.m_quorum_hash, request_id, msg_hash);
 
-    if (!ban_msg.m_signature.VerifyInsecure(commitment.quorumPublicKey, signHash.Get())) {
+    if (!ban_msg.m_signature.VerifyInsecure(commitment.quorumPublicKey.Bls12(), signHash.Get())) {
         LogPrintf("PLATFORMBAN -- hash: %s protx_hash: %s request_id: %s msg_hash: %s sig validation failed\n", hash.ToString(), ban_msg.m_protx_hash.ToString(), request_id.ToString(), msg_hash.ToString());
         ret.m_error = MisbehavingError{100};
         return ret;

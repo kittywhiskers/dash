@@ -522,14 +522,14 @@ MinedQuorumCommitment ReadMinedQuorumCommitment(Stream& s)
     ReadFixedBitSet(s, commitment.validMembers, valid_members_size);
     const BLSScheme scheme{commitment.GetBLSScheme()};
     HashVerifier<Stream> bls_input{s};
-    bls_input >> BLSEncoded(commitment.quorumPublicKey, scheme) >> commitment.quorumVvecHash >>
-        BLSEncoded(commitment.quorumSig, scheme) >> BLSEncoded(commitment.membersSig, scheme);
+    bls_input >> AsType(commitment.quorumPublicKey, commitment.llmqType, scheme) >> commitment.quorumVvecHash >>
+        AsType(commitment.quorumSig, commitment.llmqType, scheme) >> AsType(commitment.membersSig, commitment.llmqType, scheme);
     s >> entry.mined_block_hash;
     // BLS decoding may normalize an opposite-scheme encoding to an invalid
     // object. Snapshot input must match the requested scheme's canonical bytes.
     HashWriter canonical{};
-    canonical << BLSEncoded(commitment.quorumPublicKey, scheme) << commitment.quorumVvecHash
-              << BLSEncoded(commitment.quorumSig, scheme) << BLSEncoded(commitment.membersSig, scheme);
+    canonical << AsType(commitment.quorumPublicKey, commitment.llmqType, scheme) << commitment.quorumVvecHash
+              << AsType(commitment.quorumSig, commitment.llmqType, scheme) << AsType(commitment.membersSig, commitment.llmqType, scheme);
     if (bls_input.GetHash() != canonical.GetHash()) {
         throw std::ios_base::failure("noncanonical evo snapshot commitment encoding");
     }

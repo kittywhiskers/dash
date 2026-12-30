@@ -332,15 +332,16 @@ bool ProofCertificate::Verify(const CFinalCommitment& signer, uint32_t minimum, 
     SignHash hash{kind, signer.quorumHash, chainlock::GenSigRequestId(height), header.GetHash()};
     // Bind every input to Basic BLS verification, including the public key and
     // signature themselves. A quorum hash or signed message alone is insufficient.
+    const CBLSPublicKey& signer_key{signer.quorumPublicKey.Bls12()};
     HashWriter writer{};
     writer << hash.Get();
-    signer.quorumPublicKey.Serialize(writer);
+    writer << signer_key;
     signature.Serialize(writer);
     const auto key = writer.GetHash();
     static ProofCache<bool, 16384> cache;
     bool valid{false};
     if (cache.Get(key, valid)) return valid;
-    if (!signature.VerifyInsecure(signer.quorumPublicKey, hash.Get())) return false;
+    if (!signature.VerifyInsecure(signer_key, hash.Get())) return false;
     cache.Insert(key, true);
     return true;
 }

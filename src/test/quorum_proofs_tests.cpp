@@ -627,7 +627,7 @@ BOOST_AUTO_TEST_CASE(warm_certificate_cache_binds_all_verification_inputs)
     wrong_signer = signer;
     wrong_signer.quorumPublicKey = secret.GetPublicKey();
     BOOST_CHECK(!cert.Verify(wrong_signer, 0, kind));
-    wrong_signer.quorumPublicKey.Reset();
+    wrong_signer.quorumPublicKey = {};
     BOOST_CHECK(!cert.Verify(wrong_signer, 0, kind));
     wrong_signer = signer;
     wrong_signer.llmqType = Consensus::LLMQType::LLMQ_400_60;
