@@ -171,35 +171,45 @@ public:
     [[nodiscard]] std::string ToString() const;
 };
 
-//! A member's share in a batch
+//! A member's share in a batch, on the curve of the batch
+template <Consensus::LLMQCurve curve>
 struct BatchedSigShareFormatter {
     template <typename Stream>
     static void Ser(Stream& s, const std::pair<uint16_t, QuorumLazySig>& share)
     {
         s << share.first;
-        share.second.SerializeAs(s, Consensus::LLMQCurve::BLS12_381);
+        share.second.SerializeAs(s, curve);
     }
 
     template <typename Stream>
     static void Unser(Stream& s, std::pair<uint16_t, QuorumLazySig>& share)
     {
         s >> share.first;
-        share.second.UnserializeAs(s, Consensus::LLMQCurve::BLS12_381);
+        share.second.UnserializeAs(s, curve);
     }
 };
 
-// sent through the message QBSIGSHARES as a vector of multiple batches
+// sent as a vector of multiple batches through the message of its curve: QBSIGSHARES for BLS12-381, QBSIGSHARES24 for
+// BLS24-509. A batch names its session, not the quorum type, so the message says the size of the shares.
 class CBatchedSigShares
 {
 public:
     uint32_t sessionId{UNINITIALIZED_SESSION_ID};
     std::vector<std::pair<uint16_t, QuorumLazySig>> sigShares;
+    //! The curve of the session's quorum type, set by the reader before it reads
+    Consensus::LLMQCurve curve{Consensus::LLMQCurve::BLS12_381};
 
 public:
     SERIALIZE_METHODS(CBatchedSigShares, obj)
     {
-        READWRITE(VARINT(obj.sessionId),
-                  Using<LimitedVectorFormatter<MAX_MSGS_TOTAL_BATCHED_SIGS, BatchedSigShareFormatter>>(obj.sigShares));
+        READWRITE(VARINT(obj.sessionId));
+        if (obj.curve == Consensus::LLMQCurve::BLS24_509) {
+            READWRITE(Using<LimitedVectorFormatter<MAX_MSGS_TOTAL_BATCHED_SIGS, BatchedSigShareFormatter<Consensus::LLMQCurve::BLS24_509>>>(
+                obj.sigShares));
+        } else {
+            READWRITE(Using<LimitedVectorFormatter<MAX_MSGS_TOTAL_BATCHED_SIGS, BatchedSigShareFormatter<Consensus::LLMQCurve::BLS12_381>>>(
+                obj.sigShares));
+        }
     }
 
     [[nodiscard]] std::string ToInvString() const;

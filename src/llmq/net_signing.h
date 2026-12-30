@@ -40,7 +40,7 @@ class CSporkManager;
 namespace llmq {
 class CSigningManager;
 
-//! Decode a QBSIGSHARES payload into its vector of CBatchedSigShares.
+//! Decode a QBSIGSHARES or QBSIGSHARES24 payload, whose shares are on @p curve, into its vector of CBatchedSigShares.
 //!
 //! The inner sigShares vector of each batch is bounded by CBatchedSigShares's
 //! SERIALIZE_METHODS via LIMITED_VECTOR, but many individually-valid batches
@@ -50,7 +50,7 @@ class CSigningManager;
 //! per-vector limits. A wire count above the cap (outer batch count or running
 //! inner total) throws std::ios_base::failure once detected, leaving the caller
 //! to log, ban, and rethrow uniformly.
-std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv);
+std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv, Consensus::LLMQCurve curve);
 
 class NetSigning final : public NetHandler, public CValidationInterface
 {
@@ -89,6 +89,9 @@ private:
     void ProcessPendingSigShares(
         std::unordered_map<NodeId, std::vector<CSigShare>>&& sigSharesByNodes,
         std::unordered_map<std::pair<Consensus::LLMQType, uint256>, CQuorumCPtr, StaticSaltedHasher>&& quorums);
+
+    //! Whether the node has, at its tip, a quorum type of the curve
+    [[nodiscard]] bool HasSigningTypeOfCurve(Consensus::LLMQCurve curve) const;
 
     void RemoveDiscouragedNodeStates();
     //! Score the peer with 100 misbehavior points and drop its not-yet-verified pending recovered

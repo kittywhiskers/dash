@@ -4,6 +4,7 @@
 
 #include <llmq/net_signing.h>
 
+#include <consensus/params.h>
 #include <llmq/quorums.h>
 #include <llmq/signhash.h>
 #include <llmq/signing.h>
@@ -50,7 +51,7 @@
 #include <variant>
 
 namespace llmq {
-std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv)
+std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv, const Consensus::LLMQCurve curve)
 {
     std::vector<CBatchedSigShares> msgs;
     const uint64_t msgs_size{ReadCompactSize(vRecv, /*range_check=*/false)};
@@ -60,7 +61,7 @@ std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv)
     msgs.reserve(msgs_size);
     size_t total_sigs_count{0};
     while (msgs.size() < msgs_size) {
-        msgs.emplace_back();
+        msgs.emplace_back().curve = curve;
         vRecv >> msgs.back();
         total_sigs_count += msgs.back().sigShares.size();
         if (total_sigs_count > MAX_MSGS_TOTAL_BATCHED_SIGS) {
@@ -168,10 +169,16 @@ void NetSigning::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataS
             BanNode(pfrom.GetId());
             return;
         }
-    } else if (msg_type == NetMsgType::QBSIGSHARES) {
+    } else if (msg_type == NetMsgType::QBSIGSHARES || msg_type == NetMsgType::QBSIGSHARES24) {
+        const auto curve{msg_type == NetMsgType::QBSIGSHARES24 ? Consensus::LLMQCurve::BLS24_509
+                                                               : Consensus::LLMQCurve::BLS12_381};
+        if (curve == Consensus::LLMQCurve::BLS24_509 && !HasSigningTypeOfCurve(curve)) {
+            // A message of a curve the chain has no quorum type of is one the node does not know
+            return;
+        }
         std::vector<CBatchedSigShares> msgs;
         try {
-            msgs = UnserializeBatchedSigShares(vRecv);
+            msgs = UnserializeBatchedSigShares(vRecv, curve);
         } catch (const std::ios_base::failure& e) {
             LogPrint(BCLog::LLMQ_SIGS, "NetSigning::%s -- rejected %s from peer=%d: %s\n",
                      __func__, msg_type, pfrom.GetId(), e.what());
@@ -185,6 +192,13 @@ void NetSigning::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataS
             return;
         }
     }
+}
+
+bool NetSigning::HasSigningTypeOfCurve(const Consensus::LLMQCurve curve) const
+{
+    return std::ranges::any_of(m_chainman.GetConsensus().llmqs, [&](const Consensus::LLMQParams& params) {
+        return Consensus::CurveOf(params.type) == curve && m_chainman.GetLLMQAtTip(params.type).params.has_value();
+    });
 }
 
 void NetSigning::Start()
