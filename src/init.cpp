@@ -85,6 +85,7 @@
 #include <rpc/util.h>
 #include <scheduler.h>
 #include <script/sigcache.h>
+#include <support/cleanse.h>
 #include <sync.h>
 #include <torcontrol.h>
 #include <txdb.h>
@@ -876,6 +877,7 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
     argsman.AddArg("-llmq-data-recovery=<n>", strprintf("Enable automated quorum data recovery (default: %u)", llmq::DEFAULT_ENABLE_QUORUM_DATA_RECOVERY), ArgsManager::ALLOW_ANY, OptionsCategory::MASTERNODE);
     argsman.AddArg("-llmq-qvvec-sync=<quorum_name>:<mode>", strprintf("Defines from which LLMQ type the masternode should sync quorum verification vectors. Can be used multiple times with different LLMQ types. <mode>: %d (sync always from all quorums of the type defined by <quorum_name>), %d (sync from all quorums of the type defined by <quorum_name> if a member of any of the quorums)", (int32_t)llmq::QvvecSyncMode::Always, (int32_t)llmq::QvvecSyncMode::OnlyIfTypeMember), ArgsManager::ALLOW_ANY, OptionsCategory::MASTERNODE);
     argsman.AddArg("-masternodeblsprivkey=<hex>", "Set the masternode BLS private key and enable the client to act as a masternode", ArgsManager::ALLOW_ANY | ArgsManager::SENSITIVE, OptionsCategory::MASTERNODE);
+    argsman.AddArg("-masternodebls24privkey=<hex>", "Set the masternode operator's BLS24-509 secret key, see \"bls generate_bls24\". With it the masternode takes part in the quorums on that curve. Requires -masternodeblsprivkey", ArgsManager::ALLOW_ANY | ArgsManager::SENSITIVE, OptionsCategory::MASTERNODE);
     argsman.AddArg("-deprecated-platform-user=<user>", "Set the username for the \"platform user\", a restricted user intended to be used by Dash Platform, to the specified username.", ArgsManager::ALLOW_ANY, OptionsCategory::MASTERNODE);
 
     argsman.AddArg("-acceptnonstdtxn", strprintf("Relay and mine \"non-standard\" transactions (test networks only; default: %u)", DEFAULT_ACCEPT_NON_STD_TXN), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::NODE_RELAY);
@@ -1445,6 +1447,10 @@ bool AppInitParameterInteraction(const ArgsManager& args)
         return InitError(Untranslated(e.what()));
     }
 
+    if (args.IsArgSet("-masternodebls24privkey") && !args.IsArgSet("-masternodeblsprivkey")) {
+        return InitError(Untranslated(
+            "-masternodebls24privkey is the BLS24-509 key of a masternode's operator and needs -masternodeblsprivkey"));
+    }
     if (args.IsArgSet("-masternodeblsprivkey")) {
         if (!args.GetBoolArg("-listen", DEFAULT_LISTEN) && Params().RequireRoutableExternalIP()) {
             return InitError(Untranslated("Masternode must accept connections from outside, set -listen=1"));
@@ -2353,6 +2359,17 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
                                                           *node.sporkman, *node.chainlocks, *node.mempool, *node.clhandler, *node.isman,
                                                           *chainman.ActiveEvo().qman, *chainman.ActiveEvo().qsnapman, *node.sigman,
                                                           *node.mn_sync, operator_sk, dash_db_params, quorums_watch);
+        if (auto operator_sk_bls24_str{args.GetArg("-masternodebls24privkey", "")}; !operator_sk_bls24_str.empty()) {
+            auto bytes{ParseHex(operator_sk_bls24_str)};
+            auto operator_sk_bls24{IsHex(operator_sk_bls24_str) ? bls24::SecretKeyFromBytes(bytes) : nullptr};
+            memory_cleanse(bytes.data(), bytes.size());
+            memory_cleanse(operator_sk_bls24_str.data(), operator_sk_bls24_str.size());
+            if (!operator_sk_bls24) {
+                return InitError(Untranslated(
+                    "Invalid masternodebls24privkey: a secret key made by \"bls generate_bls24\" is expected"));
+            }
+            node.active_ctx->nodeman->SetBls24OperatorKey(std::move(operator_sk_bls24));
+        }
         validation_signals.RegisterValidationInterface(node.active_ctx.get());
     } else if (quorums_watch) {
         node.observer_ctx = std::make_unique<llmq::ObserverContext>(*chainman.ActiveEvo().dmnman, *chainman.ActiveEvo().qman, *chainman.ActiveEvo().qsnapman,

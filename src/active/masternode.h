@@ -32,6 +32,10 @@ private:
     CDeterministicMNManager& m_dmnman;
     const CBLSPublicKey m_operator_pk;
     const llmq::QuorumSecKey m_operator_sk;
+    //! The operator's key on BLS24-509, none without -masternodebls24privkey. Set once, before the node acts as a
+    //! masternode.
+    llmq::QuorumSecKey m_operator_sk_bls24;
+    bls24::EncodedPublicKey m_operator_pk_bls24;
 
 private:
     enum class MasternodeState {
@@ -71,6 +75,8 @@ public:
     [[nodiscard]] CBLSSignature Sign(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(!cs);
     [[nodiscard]] std::vector<uint8_t> SignBasic(const uint256& hash) const EXCLUSIVE_LOCKS_REQUIRED(!cs);
 
+    void SetBls24OperatorKey(bls24::SecretKeyPtr sk);
+
     // With the operator key for quorums of a type. Not valid where the node was given none
     [[nodiscard]] llmq::QuorumSig SignForQuorum(Consensus::LLMQType type, const uint256& hash) const;
     [[nodiscard]] llmq::QuorumPubKey GetQuorumPubKey(Consensus::LLMQType type) const;
@@ -81,6 +87,7 @@ public:
     [[nodiscard]] uint256 GetProTxHash() const { READ_LOCK(cs); return m_protx_hash; }
     [[nodiscard]] CService GetService() const { READ_LOCK(cs); return m_service; }
     [[nodiscard]] CBLSPublicKey GetPubKey() const;
+    [[nodiscard]] const bls24::EncodedPublicKey& GetPubKeyBls24() const { return m_operator_pk_bls24; }
 
 private:
     [[nodiscard]] const llmq::QuorumSecKey& QuorumKey(Consensus::LLMQType type) const;

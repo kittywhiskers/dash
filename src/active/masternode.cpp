@@ -5,6 +5,7 @@
 #include <active/masternode.h>
 
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <bls/scheme.h>
 #include <chain.h>
 #include <chainparams.h>
@@ -298,14 +299,30 @@ bool CActiveMasternodeManager::IsValidNetAddr(const CService& addrIn)
     return WITH_READ_LOCK(cs, return m_operator_sk.Bls12().Sign(hash));
 }
 
-const llmq::QuorumSecKey& CActiveMasternodeManager::QuorumKey(Consensus::LLMQType) const { return m_operator_sk; }
+void CActiveMasternodeManager::SetBls24OperatorKey(bls24::SecretKeyPtr sk)
+{
+    if (!Assume(sk != nullptr)) return;
+    m_operator_pk_bls24 = sk->public_key();
+    m_operator_sk_bls24 = std::move(sk);
+    LogPrintf("MASTERNODE:\n  operator key on BLS24-509: %s\n", m_operator_pk_bls24.ToString());
+}
+
+const llmq::QuorumSecKey& CActiveMasternodeManager::QuorumKey(Consensus::LLMQType type) const
+{
+    if (Consensus::CurveOf(type) == Consensus::LLMQCurve::BLS24_509) return m_operator_sk_bls24;
+    return m_operator_sk;
+}
 
 llmq::QuorumSig CActiveMasternodeManager::SignForQuorum(Consensus::LLMQType type, const uint256& hash) const
 {
     return QuorumKey(type).Sign(hash);
 }
 
-llmq::QuorumPubKey CActiveMasternodeManager::GetQuorumPubKey(Consensus::LLMQType) const { return m_operator_pk; }
+llmq::QuorumPubKey CActiveMasternodeManager::GetQuorumPubKey(Consensus::LLMQType type) const
+{
+    if (Consensus::CurveOf(type) == Consensus::LLMQCurve::BLS24_509) return m_operator_pk_bls24;
+    return m_operator_pk;
+}
 
 std::optional<llmq::QuorumSecKey> CActiveMasternodeManager::DecryptShare(const llmq::EncryptedShare& share, size_t index,
                                                                          const llmq::ShareContext& context) const

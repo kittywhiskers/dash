@@ -18,6 +18,8 @@
 #include <rpc/json_help.h>
 
 #include <addresstype.h>
+#include <bls/bls.h>
+#include <bls/scheme.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <coins.h>
@@ -226,6 +228,15 @@ static RPCHelpMan masternode_status()
                 GetRpcResult("collateralHash", /*optional=*/true),
                 GetRpcResult("collateralIndex", /*optional=*/true),
                 CDeterministicMNState::GetJsonHelp(/*key=*/"dmnState", /*optional=*/true),
+                {RPCResult::Type::OBJ, "bls24OperatorKey", /*optional=*/true,
+                 "The operator's BLS24-509 key: present when the masternode has one registered or the node was started "
+                 "with one",
+                 {
+                     {RPCResult::Type::STR_HEX, "registered", /*optional=*/true, "The key the masternode is registered with"},
+                     {RPCResult::Type::STR_HEX, "configured", /*optional=*/true,
+                      "The key the node was started with (-masternodebls24privkey)"},
+                     {RPCResult::Type::BOOL, "missing", "Whether the registered key is not the one the node holds"},
+                 }},
                 {RPCResult::Type::STR, "state", "Masternode state (human-readable string)"},
                 {RPCResult::Type::STR, "status", "Masternode status (human-readable string, based on current state)"},
                 {RPCResult::Type::OBJ, "signingHistory", /*optional=*/true, "Final commitments of recent quorums this masternode was a valid member of. "
@@ -271,6 +282,15 @@ static RPCHelpMan masternode_status()
         mnObj.pushKV("collateralHash", dmn->collateralOutpoint.hash.ToString());
         mnObj.pushKV("collateralIndex", dmn->collateralOutpoint.n);
         mnObj.pushKV("dmnState", dmn->pdmnState->ToJson(dmn->nType));
+    }
+    const bls24::EncodedPublicKey registered{dmn ? dmn->pdmnState->pubKeyOperatorBls24 : bls24::EncodedPublicKey{}};
+    const bls24::EncodedPublicKey configured{mn_activeman.GetPubKeyBls24()};
+    if (registered.IsValid() || configured.IsValid()) {
+        UniValue bls24(UniValue::VOBJ);
+        if (registered.IsValid()) bls24.pushKV("registered", registered.ToString());
+        if (configured.IsValid()) bls24.pushKV("configured", configured.ToString());
+        bls24.pushKV("missing", registered.IsValid() && registered != configured);
+        mnObj.pushKV("bls24OperatorKey", bls24);
     }
     mnObj.pushKV("state", mn_activeman.GetStateString());
     mnObj.pushKV("status", mn_activeman.GetStatus());
