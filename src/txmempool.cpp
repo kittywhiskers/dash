@@ -638,10 +638,57 @@ static CAmount GetAssetUnlockAmount(const CTransaction& tx, const CAssetUnlockPa
     return tx.GetValueOut() + payload.getFee();
 }
 
+/** What a provider transaction means to the BLS24-509 key of a masternode */
+struct Bls24ProTxInfo {
+    //! Null for a registration
+    uint256 pro_tx_hash;
+    //! Leaves the masternode at ProTxVersion::BLS24, and is not valid for one there if false
+    bool raises{false};
+    //! The operator sets its first key, which is not valid for a masternode at that version
+    bool first_key{false};
+    std::optional<uint256> key_hash;
+};
+
+static std::optional<Bls24ProTxInfo> GetBls24ProTxInfo(const CTransaction& tx)
+{
+    const auto info_of = [](const auto& opt_proTx, uint16_t raising_version) -> std::optional<Bls24ProTxInfo> {
+        if (!opt_proTx) return std::nullopt;
+        Bls24ProTxInfo info{.pro_tx_hash = opt_proTx->proTxHash, .raises = opt_proTx->nVersion >= raising_version};
+        if constexpr (requires { opt_proTx->operatorKeyBls24; }) {
+            if (opt_proTx->operatorKeyBls24) info.key_hash = opt_proTx->operatorKeyBls24->pubKey.GetHash();
+        }
+        return info;
+    };
+    if (!tx.IsSpecialTxVersion()) return std::nullopt;
+    switch (tx.nType) {
+    case TRANSACTION_PROVIDER_REGISTER: {
+        const auto opt_proTx{GetTxPayload<CProRegTx>(tx)};
+        if (!opt_proTx || opt_proTx->nVersion < ProTxVersion::BLS24) return std::nullopt;
+        return Bls24ProTxInfo{.raises = true, .key_hash = opt_proTx->operatorKeyBls24.pubKey.GetHash()};
+    }
+    case TRANSACTION_PROVIDER_UPDATE_SERVICE: {
+        auto info{info_of(GetTxPayload<CProUpServTx>(tx), ProTxVersion::BLS24)};
+        if (info) info->first_key = info->key_hash.has_value();
+        return info;
+    }
+    case TRANSACTION_PROVIDER_UPDATE_REGISTRAR:
+        return info_of(GetTxPayload<CProUpRegTx>(tx), ProTxVersion::BLS24);
+    case TRANSACTION_PROVIDER_UPDATE_REVOKE:
+        return info_of(GetTxPayload<CProUpRevTx>(tx), ProTxVersion::BLS24);
+    case TRANSACTION_PROVIDER_UPDATE_SHARED_REGISTRAR:
+        return info_of(GetTxPayload<CProUpSharedRegTx>(tx), CProUpSharedRegTx::BLS24_VERSION);
+    default:
+        return std::nullopt;
+    }
+}
+
 void CTxMemPool::addUncheckedProTx(indexed_transaction_set::iterator& newit, const CTransaction& tx)
 {
     AssertLockHeld(cs);
     const Txid tx_hash{tx.GetHash()};
+    if (const auto info{GetBls24ProTxInfo(tx)}; info && info->key_hash) {
+        mapProTxBlsPubKeyHashes.emplace(*info->key_hash, tx_hash);
+    }
     if (tx.nType == TRANSACTION_PROVIDER_REGISTER) {
         auto proTx = *Assert(GetTxPayload<CProRegTx>(tx));
         if (!proTx.collateralOutpoint.hash.IsNull()) {
@@ -687,7 +734,7 @@ void CTxMemPool::addUncheckedProTx(indexed_transaction_set::iterator& newit, con
         mapProTxBlsPubKeyHashes.emplace(proTx.OperatorKey().GetHash(), tx_hash);
         auto dmn = Assert(DMNManager().GetListAtChainTip().GetMN(proTx.proTxHash));
         newit->validForProTxKey = dmn->pdmnState->OperatorKey().GetHash();
-        if (dmn->pdmnState->pubKeyOperator != proTx.pubKeyOperator) {
+        if (dmn->pdmnState->IsOperatorChange(proTx.pubKeyOperator, proTx.operatorKeyBls24)) {
             newit->isKeyChangeProTx = true;
         }
     } else if (tx.nType == TRANSACTION_PROVIDER_UPDATE_REVOKE) {
@@ -725,7 +772,7 @@ void CTxMemPool::addUncheckedProTx(indexed_transaction_set::iterator& newit, con
         mapProTxRefs.emplace(proTx.proTxHash, tx_hash);
         mapProTxBlsPubKeyHashes.emplace(proTx.OperatorKey().GetHash(), tx_hash);
         auto dmn = Assert(DMNManager().GetListAtChainTip().GetMN(proTx.proTxHash));
-        if (dmn->pdmnState->pubKeyOperator != proTx.pubKeyOperator) {
+        if (dmn->pdmnState->IsOperatorChange(proTx.pubKeyOperator, proTx.operatorKeyBls24)) {
             newit->isKeyChangeProTx = true;
         }
     }
@@ -798,6 +845,9 @@ void CTxMemPool::removeUncheckedProTx(const CTransaction& tx)
     };
 
     const Txid tx_hash{tx.GetHash()};
+    if (const auto info{GetBls24ProTxInfo(tx)}; info && info->key_hash) {
+        mapProTxBlsPubKeyHashes.erase(*info->key_hash);
+    }
     if (tx.nType == TRANSACTION_PROVIDER_REGISTER) {
         auto proTx = *Assert(GetTxPayload<CProRegTx>(tx));
         if (!proTx.collateralOutpoint.IsNull()) {
@@ -1159,11 +1209,13 @@ std::optional<uint256> CTxMemPool::GetKeyChangeTarget(const CTxMemPoolEntry& ent
     const CTransaction& tx{entry.GetTx()};
     uint256 proTxHash;
     std::optional<CBLSLazyPublicKey> new_key;
+    std::optional<ProvenOperatorKey> new_key_bls24;
     if (tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR) {
         const auto opt_proTx = GetTxPayload<CProUpRegTx>(tx);
         if (!opt_proTx) return std::nullopt;
         proTxHash = opt_proTx->proTxHash;
         new_key = opt_proTx->pubKeyOperator;
+        new_key_bls24 = opt_proTx->operatorKeyBls24;
     } else if (tx.nType == TRANSACTION_PROVIDER_UPDATE_REVOKE) {
         const auto opt_proTx = GetTxPayload<CProUpRevTx>(tx);
         if (!opt_proTx) return std::nullopt;
@@ -1173,6 +1225,7 @@ std::optional<uint256> CTxMemPool::GetKeyChangeTarget(const CTxMemPoolEntry& ent
         if (!opt_proTx) return std::nullopt;
         proTxHash = opt_proTx->proTxHash;
         new_key = opt_proTx->pubKeyOperator;
+        new_key_bls24 = opt_proTx->operatorKeyBls24;
     } else {
         return std::nullopt;
     }
@@ -1180,7 +1233,7 @@ std::optional<uint256> CTxMemPool::GetKeyChangeTarget(const CTxMemPoolEntry& ent
     if (!dmn) {
         return std::nullopt;
     }
-    const bool changes_key{new_key ? dmn->pdmnState->pubKeyOperator != *new_key
+    const bool changes_key{new_key ? dmn->pdmnState->IsOperatorChange(*new_key, new_key_bls24)
                                    : dmn->pdmnState->pubKeyOperator.Get() != CBLSPublicKey()};
     return changes_key ? std::make_optional(proTxHash) : std::nullopt;
 }
@@ -1216,6 +1269,38 @@ std::vector<CTxMemPool::txiter> CTxMemPool::GetServiceUpdatesBeforeKeyChange(txi
         }
     }
     return updates;
+}
+
+void CTxMemPool::removeProTxBls24Conflicts(const CTransaction& tx, const CDeterministicMNList& prev_mn_list)
+{
+    AssertLockHeld(cs);
+    const auto mined{GetBls24ProTxInfo(tx)};
+    if (!mined || !mined->raises) return;
+    if (mined->key_hash) removeProTxPubKeyConflicts(tx, *mined->key_hash);
+    if (mined->pro_tx_hash.IsNull()) return;
+
+    const auto dmn{prev_mn_list.GetMN(mined->pro_tx_hash)};
+    // What waits was signed by, or names, the operator before the block
+    const bool replaces_key{mined->key_hash && dmn && dmn->pdmnState->HasOperatorKeyBls24() &&
+                            dmn->pdmnState->pubKeyOperatorBls24.GetHash() != *mined->key_hash};
+    std::set<uint256> conflictingTxs;
+    for (auto its = mapProTxRefs.equal_range(mined->pro_tx_hash); its.first != its.second; ++its.first) {
+        const auto txit = mapTx.find(its.first->second);
+        if (txit == mapTx.end()) continue;
+        const CTransaction& waiting{txit->GetTx()};
+        const auto info{GetBls24ProTxInfo(waiting)};
+        if (!info || info->pro_tx_hash != mined->pro_tx_hash) continue;
+        if (!info->raises || info->first_key ||
+            (replaces_key && waiting.nType != TRANSACTION_PROVIDER_UPDATE_SHARED_REGISTRAR)) {
+            conflictingTxs.emplace(waiting.GetHash());
+        }
+    }
+    for (const auto& txHash : conflictingTxs) {
+        // It may be gone with one it descends from
+        if (const auto txit = mapTx.find(txHash); txit != mapTx.end()) {
+            removeRecursive(txit->GetTx(), MemPoolRemovalReason::CONFLICT);
+        }
+    }
 }
 
 void CTxMemPool::removeProTxVotingPayeeConflicts(const uint256& proTxHash, const CKeyID& keyIDVoting, uint16_t refType)
@@ -1257,6 +1342,7 @@ void CTxMemPool::removeProTxConflicts(const CTransaction& tx, const CBlockIndex*
 void CTxMemPool::removeProTxConflicts(const CTransaction& tx, const CDeterministicMNList& prev_mn_list)
 {
     removeProTxSpentCollateralConflicts(tx, prev_mn_list);
+    removeProTxBls24Conflicts(tx, prev_mn_list);
 
     const Txid tx_hash{tx.GetHash()};
     if (tx.nType == TRANSACTION_PROVIDER_REGISTER) {
@@ -1754,6 +1840,9 @@ bool CTxMemPool::existsProviderTxConflict(const CTransaction &tx) const {
     };
 
     const uint256 tx_hash{tx.GetHash()};
+    if (const auto info{GetBls24ProTxInfo(tx)}; info && info->key_hash && mapProTxBlsPubKeyHashes.count(*info->key_hash)) {
+        return true;
+    }
     if (tx.nType == TRANSACTION_PROVIDER_REGISTER) {
         const auto opt_proTx = GetTxPayload<CProRegTx>(tx);
         if (!opt_proTx) {
@@ -1849,7 +1938,7 @@ bool CTxMemPool::existsProviderTxConflict(const CTransaction &tx) const {
             return true;
         }
         // only allow one operator key change in the mempool
-        if (dmn->pdmnState->pubKeyOperator != proTx.pubKeyOperator) {
+        if (dmn->pdmnState->IsOperatorChange(proTx.pubKeyOperator, proTx.operatorKeyBls24)) {
             if (hasKeyChangeInMempool(proTx.proTxHash)) {
                 return true;
             }
@@ -1895,7 +1984,7 @@ bool CTxMemPool::existsProviderTxConflict(const CTransaction &tx) const {
             return true; // i.e. failed to find validated ProTx == conflict
         }
         // only allow one operator key change in the mempool
-        if (dmn->pdmnState->pubKeyOperator != proTx.pubKeyOperator) {
+        if (dmn->pdmnState->IsOperatorChange(proTx.pubKeyOperator, proTx.operatorKeyBls24)) {
             if (hasKeyChangeInMempool(proTx.proTxHash)) {
                 return true;
             }

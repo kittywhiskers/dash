@@ -5513,6 +5513,91 @@ BOOST_AUTO_TEST_CASE(bls24_operator_key_ratchet)
     BOOST_CHECK_EQUAL(setup.Check(update_shared(SHARED_V4, shared.op.bls12, std::nullopt)), "");
 }
 
+BOOST_AUTO_TEST_CASE(bls24_operator_key_mempool_conflicts)
+{
+    TestChainBls24Setup setup;
+    using Operator = TestChainBls24Setup::Operator;
+    constexpr auto V3{ProTxVersion::ExtAddr}, V4{ProTxVersion::BLS24};
+    auto& mempool{*Assert(setup.m_node.mempool)};
+
+    setup.MineToV24();
+    const auto node{setup.RegisterNode(V3, 21001)};
+    const auto second{setup.RegisterNode(V3, 21002)};
+    const auto& [bls12, bls24]{node.op};
+    TestChainBls24Setup::SharedNode shared{.owners = std::vector<CKey>(2), .op = Operator::Make()};
+    for (auto& share_owner : shared.owners) share_owner.MakeNewKey(true);
+    const auto shared_registration{setup.RegisterShared(V3, 21003, shared.owners, shared.op, std::nullopt)};
+    shared.hash = shared_registration.GetHash();
+    setup.Mine(shared_registration);
+
+    // The activation evicts what can't be mined any more, which would keep its replacement out
+    setup.fee = 10000;
+    const auto new_operator{setup.UpdateRegistrar(second, V3, Operator::Make().bls12, std::nullopt)};
+    const auto same_operator{setup.UpdateRegistrar(node, V3, bls12, std::nullopt)};
+    setup.fee = 0;
+    for (const auto& tx : {new_operator, same_operator}) {
+        BOOST_REQUIRE_EQUAL(WITH_LOCK(::cs_main, return setup.chainman.ProcessTransaction(MakeTransactionRef(tx)).m_state.GetRejectReason()), "");
+    }
+    while (!DeploymentActiveAfter(setup.Tip(), setup.chainman, Consensus::DEPLOYMENT_PQAI)) {
+        BOOST_REQUIRE_EQUAL(mempool.size(), 2U);
+        const auto block{setup.CreateBlock({}, setup.coinbase_pk, setup.chainman.ActiveChainstate())};
+        BOOST_REQUIRE(setup.chainman.ProcessNewBlock(std::make_shared<const CBlock>(block), /*force_processing=*/true, /*new_block=*/nullptr));
+        setup.dmnman.UpdatedBlockTip(setup.Tip());
+    }
+    BOOST_CHECK(!mempool.exists(new_operator.GetHash()));
+    BOOST_CHECK(mempool.exists(same_operator.GetHash()));
+    WITH_LOCK(mempool.cs, mempool.removeRecursive(CTransaction(same_operator), MemPoolRemovalReason::EXPIRY));
+
+    const auto submit = [&](const CMutableTransaction& tx) {
+        LOCK(::cs_main);
+        return setup.chainman.ProcessTransaction(MakeTransactionRef(tx)).m_state.GetRejectReason();
+    };
+    // Mines tx alone, and expects it to evict the pending one
+    const auto mine_and_expect_evicted = [&](const CMutableTransaction& tx, const CMutableTransaction& pending) {
+        BOOST_REQUIRE_EQUAL(submit(pending), "");
+        BOOST_REQUIRE_EQUAL(mempool.size(), 1U);
+        const auto block{setup.CreateBlock({tx}, setup.coinbase_pk, setup.chainman.ActiveChainstate())};
+        BOOST_REQUIRE(setup.chainman.ProcessNewBlock(std::make_shared<const CBlock>(block), /*force_processing=*/true,
+                                                     /*new_block=*/nullptr));
+        setup.dmnman.UpdatedBlockTip(setup.Tip());
+        BOOST_REQUIRE(setup.Tip()->GetBlockHash() == block.GetHash());
+        BOOST_CHECK_EQUAL(mempool.size(), 0U);
+    };
+
+    const auto relayed = [&](const auto& build) {
+        setup.fee = 10000;
+        const CMutableTransaction tx{build()};
+        setup.fee = 0;
+        return tx;
+    };
+    const auto raise = [&] { return setup.UpdateService(node.hash, V4, 21001, bls12, bls24, node.op.Proven()); };
+
+    // One transaction at a time has a given key
+    const auto pending_raise{relayed(raise)};
+    BOOST_REQUIRE_EQUAL(submit(pending_raise), "");
+    BOOST_CHECK_EQUAL(submit(relayed([&] {
+                          return setup.UpdateService(second.hash, V4, 21002, second.op.bls12, bls24, node.op.Proven());
+                      })), "protx-dup");
+    WITH_LOCK(mempool.cs, mempool.removeRecursive(CTransaction(pending_raise), MemPoolRemovalReason::EXPIRY));
+    BOOST_REQUIRE_EQUAL(mempool.size(), 0U);
+
+    // What is older than the version a masternode is raised to, and another first key
+    mine_and_expect_evicted(raise(), relayed([&] { return setup.UpdateService(node.hash, V3, 21001, bls12, bls24, std::nullopt); }));
+    mine_and_expect_evicted(setup.UpdateRegistrar(second, V4, second.op.bls12, second.op.Proven()), relayed([&] {
+        return setup.UpdateService(second.hash, V4, 21002, second.op.bls12, second.op.bls24, second.op.Proven());
+    }));
+
+    // What the operator before a change of only the BLS24-509 key signed
+    const Operator other{Operator::Make()};
+    mine_and_expect_evicted(setup.UpdateRegistrar(node, V4, bls12, other.Proven()),
+                            relayed([&] { return setup.UpdateService(node.hash, V4, 21001, bls12, bls24, std::nullopt); }));
+
+    // What the owners of a shared one signed for the operator it had, who after the revocation would be a new one
+    mine_and_expect_evicted(setup.Revoke(shared.hash, V3, shared.op.bls12), relayed([&] {
+        return setup.UpdateSharedRegistrar(shared, CProUpSharedRegTx::CURRENT_VERSION, shared.op.bls12, std::nullopt);
+    }));
+}
+
 BOOST_AUTO_TEST_CASE(field_bit_migration_validation)
 {
     // Test individual field mappings for ALL 19 fields

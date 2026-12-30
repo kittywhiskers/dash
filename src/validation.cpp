@@ -3809,13 +3809,13 @@ static void RemoveMinedMNHFSignals(CTxMemPool& pool, const CBlock& block) EXCLUS
 }
 
 /** Remove the pool's signals for which invalid() returns true, with their descendants. */
-template <typename Invalid>
-static void RemoveInvalidMNHFSignals(CTxMemPool& pool, Invalid&& invalid) EXCLUSIVE_LOCKS_REQUIRED(::cs_main, pool.cs)
+template <typename OfType, typename Invalid>
+static void RemoveInvalidSpecialTxs(CTxMemPool& pool, OfType&& of_type, Invalid&& invalid) EXCLUSIVE_LOCKS_REQUIRED(::cs_main, pool.cs)
 {
     std::vector<CTransactionRef> stale;
     for (const auto& entry : pool.mapTx) {
         const CTransaction& tx{entry.GetTx()};
-        if (tx.IsSpecialTxVersion() && tx.nType == TRANSACTION_MNHF_SIGNAL && invalid(tx)) {
+        if (tx.IsSpecialTxVersion() && of_type(tx.nType) && invalid(tx)) {
             stale.push_back(entry.GetSharedTx());
         }
     }
@@ -4279,9 +4279,15 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex*
     }
     const CBlockIndex* tip{m_chain.Tip()};
     if (m_mempool && tip != pindexOldTip && DeploymentActiveAfter(tip, m_chainman, Consensus::DEPLOYMENT_PQAI)) {
-        // A signal whose quorum stopped being recent can no longer be mined
+        // What can no longer be mined: a signal whose quorum stopped being recent, a shared masternode's update after a
+        // change of its operator, and from the activation on what registers or appoints one below ProTxVersion::BLS24
+        const bool activated{pindexOldTip == nullptr || !DeploymentActiveAfter(pindexOldTip, m_chainman, Consensus::DEPLOYMENT_PQAI)};
+        const auto affected{[activated](const uint16_t type) {
+            return type == TRANSACTION_MNHF_SIGNAL || type == TRANSACTION_PROVIDER_UPDATE_SHARED_REGISTRAR ||
+                   (activated && (type == TRANSACTION_PROVIDER_REGISTER || type == TRANSACTION_PROVIDER_UPDATE_REGISTRAR));
+        }};
         const SpecialTxRules rules{GetSpecialTxRules(tip, m_chainman)};
-        RemoveInvalidMNHFSignals(*m_mempool, [&](const CTransaction& tx) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
+        RemoveInvalidSpecialTxs(*m_mempool, affected, [&](const CTransaction& tx) EXCLUSIVE_LOCKS_REQUIRED(::cs_main) {
             try {
                 TxValidationState tx_state;
                 return !m_special_tx.CheckSpecialTx(tx, tip, rules, CoinsTip(), /*check_sigs=*/false, tx_state);
