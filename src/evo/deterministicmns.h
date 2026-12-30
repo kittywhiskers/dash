@@ -11,6 +11,7 @@
 #include <evo/types.h>
 
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <bls/scheme.h>
 #include <consensus/validation.h>
 #include <crypto/common.h>
@@ -600,6 +601,13 @@ public:
             if (holder && holder->proTxHash != self) return true;
         }
         return false;
+    }
+
+    //! Whether a masternode other than `self` holds this BLS24-509 operator key
+    [[nodiscard]] bool HasOperatorKeyBls24(const bls24::EncodedPublicKey& key, const uint256& self) const
+    {
+        const auto holder{GetUniquePropertyMN(key)};
+        return holder && holder->proTxHash != self;
     }
 
     // Compare two masternode lists for equality, ignoring non-deterministic members.

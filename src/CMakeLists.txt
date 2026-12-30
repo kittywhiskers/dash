@@ -501,6 +501,7 @@ if(BUILD_DAEMON)
     core_interface
     bitcoin_node
     blst
+    PkgConfig::dashpkc
     $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
   )
   set_target_properties(bitcoind PROPERTIES OUTPUT_NAME dashd)
@@ -516,6 +517,7 @@ if(ENABLE_IPC)
     bitcoin_node
     bitcoin_ipc
     blst
+    PkgConfig::dashpkc
     $<TARGET_NAME_IF_EXISTS:bitcoin_wallet>
   )
   set_target_properties(bitcoin-node PROPERTIES OUTPUT_NAME dash-node)

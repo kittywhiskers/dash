@@ -46,6 +46,7 @@ target_link_libraries(bitcoin_wallet
     leveldb
     secp256k1
     blst
+    PkgConfig::dashpkc
     univalue
     Boost::headers
     $<TARGET_NAME_IF_EXISTS:USDT::headers>

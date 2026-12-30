@@ -159,6 +159,7 @@ target_link_libraries(fuzz
   bitcoin_node
   bitcoin_common
   blst
+  PkgConfig::dashpkc
   minisketch
   leveldb
   univalue

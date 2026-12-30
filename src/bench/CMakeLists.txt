@@ -73,6 +73,7 @@ target_link_libraries(bench_bitcoin
   bitcoin_node
   Boost::headers
   blst
+  PkgConfig::dashpkc
   leveldb
 )
 

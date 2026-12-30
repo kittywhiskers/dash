@@ -27,6 +27,7 @@ target_link_libraries(test_bitcoin-qt
   # so the LevelDB headers have to be on the include path.
   leveldb
   blst
+  PkgConfig::dashpkc
   Boost::headers
   Qt5::Test
 )

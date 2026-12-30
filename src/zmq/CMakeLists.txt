@@ -21,5 +21,6 @@ target_link_libraries(bitcoin_zmq
     # and bls.h through chainlock/chainlock.h.
     leveldb
     blst
+    PkgConfig::dashpkc
     zeromq
 )

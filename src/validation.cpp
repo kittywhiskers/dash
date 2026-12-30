@@ -8299,7 +8299,8 @@ uint64_t GetBlockSizeLimit(const CBlockIndex* pindexPrev, const Chainstate& chai
     return ProTxVersion::GetMax(
         is_basic_override ? *is_basic_override
                           : DeploymentActiveAfter(pindexPrev, chainman.GetConsensus(), Consensus::DEPLOYMENT_V19),
-        DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_V24));
+        DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_V24),
+        DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_PQAI));
 }
 
 bool ChainstateManager::DetectSnapshotChainstate(bilingual_str& error)

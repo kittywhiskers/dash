@@ -348,6 +348,9 @@ UniValue CDeterministicMNState::ToJson(MnType nType) const
         obj.pushKV("payoutAddress", EncodeDestination(dest));
     }
     obj.pushKV("pubKeyOperator", OperatorKey().ToString());
+    if (nVersion >= ProTxVersion::BLS24) {
+        obj.pushKV("pubKeyOperatorBls24", pubKeyOperatorBls24.ToString());
+    }
     if (ExtractDestination(scriptOperatorPayout, dest)) {
         obj.pushKV("operatorPayoutAddress", EncodeDestination(dest));
     }
@@ -418,6 +421,9 @@ UniValue CDeterministicMNStateDiff::ToJson(MnType nType) const
     }
     if (fields & Field_pubKeyOperator) {
         obj.pushKV("pubKeyOperator", state.OperatorKey().ToString());
+    }
+    if (fields & Field_pubKeyOperatorBls24) {
+        obj.pushKV("pubKeyOperatorBls24", state.pubKeyOperatorBls24.ToString());
     }
     if (nType == MnType::Evo) {
         if (fields & Field_platformNodeID) {
@@ -491,6 +497,12 @@ std::string CProRegTx::ToString() const
                           : strprintf(", platformP2PPort=%d, platformHTTPPort=%d", platformP2PPort, platformHTTPPort)));
 }
 
+static void PushOperatorKeyBls24(UniValue& obj, const ProvenOperatorKey& key)
+{
+    obj.pushKV("pubKeyOperatorBls24", key.pubKey.ToString());
+    obj.pushKV("proofOperatorBls24", key.proof.ToString());
+}
+
 UniValue CProRegTx::ToJson() const
 {
     UniValue ret(UniValue::VOBJ);
@@ -516,6 +528,7 @@ UniValue CProRegTx::ToJson() const
         ret.pushKV("payoutAddress", EncodeDestination(dest));
     }
     ret.pushKV("pubKeyOperator", OperatorKey().ToString());
+    if (nVersion >= ProTxVersion::BLS24) PushOperatorKeyBls24(ret, operatorKeyBls24);
     ret.pushKV("operatorReward", static_cast<double>(nOperatorReward) / 100);
     if (nType == MnType::Evo) {
         ret.pushKV("platformNodeID", platformNodeID.ToString());
@@ -549,6 +562,7 @@ UniValue CProUpRegTx::ToJson() const
         ret.pushKV("payoutAddress", EncodeDestination(dest));
     }
     ret.pushKV("pubKeyOperator", OperatorKey().ToString());
+    if (operatorKeyBls24) PushOperatorKeyBls24(ret, *operatorKeyBls24);
     ret.pushKV("inputsHash", inputsHash.ToString());
     return ret;
 }
@@ -608,6 +622,7 @@ UniValue CProUpSharedRegTx::ToJson() const
     ret.pushKV("proTxHash", proTxHash.ToString());
     ret.pushKV("votingAddress", EncodeDestination(PKHash(keyIDVoting)));
     ret.pushKV("pubKeyOperator", OperatorKey().ToString());
+    if (operatorKeyBls24) PushOperatorKeyBls24(ret, *operatorKeyBls24);
     ret.pushKV("inputsHash", inputsHash.ToString());
     ret.pushKV("sigCount", static_cast<uint64_t>(vchSigs.size()));
     return ret;
@@ -636,6 +651,7 @@ UniValue CProUpServTx::ToJson() const
     ret.pushKV("version", nVersion);
     ret.pushKV("type", std23::to_underlying(nType));
     ret.pushKV("proTxHash", proTxHash.ToString());
+    if (operatorKeyBls24) PushOperatorKeyBls24(ret, *operatorKeyBls24);
     if (IsServiceDeprecatedRPCEnabled()) {
         ret.pushKV("service", GetDeprecatedServiceField(*this));
     }

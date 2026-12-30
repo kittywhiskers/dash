@@ -6,6 +6,7 @@
 #define BITCOIN_EVO_DMNSTATE_H
 
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <consensus/amount.h>
 #include <crypto/sha256.h>
 #include <evo/netinfo.h>
@@ -21,6 +22,7 @@
 #include <array>
 #include <ios>
 #include <memory>
+#include <optional>
 #include <stdint.h>
 #include <string>
 #include <type_traits>
@@ -70,6 +72,7 @@ public:
     {
         return {pubKeyOperator, OperatorKeyScheme()};
     }
+    bls24::EncodedPublicKey pubKeyOperatorBls24; //!< from version BLS24, unset only while there is no operator
     CKeyID keyIDVoting;
     std::shared_ptr<NetInfoInterface> netInfo{nullptr};
     CScript scriptPayout;
@@ -89,6 +92,7 @@ public:
         nVersion(proTx.nVersion),
         keyIDOwner(proTx.keyIDOwner),
         pubKeyOperator(proTx.pubKeyOperator),
+        pubKeyOperatorBls24(proTx.operatorKeyBls24.pubKey),
         keyIDVoting(proTx.keyIDVoting),
         netInfo(proTx.netInfo),
         scriptPayout(proTx.scriptPayout),
@@ -136,12 +140,26 @@ public:
             obj.platformP2PPort,
             obj.platformHTTPPort);
         }
+        if (obj.nVersion >= ProTxVersion::BLS24) {
+            READWRITE(obj.pubKeyOperatorBls24);
+        }
+    }
+
+    [[nodiscard]] bool HasOperatorKey() const { return pubKeyOperator != CBLSLazyPublicKey(); }
+    [[nodiscard]] bool HasOperatorKeyBls24() const { return !pubKeyOperatorBls24.IsNull(); }
+    //! Whether a registrar update appoints another operator: it replaces either of the operator's keys.
+    //! Setting the first BLS24-509 key replaces none.
+    [[nodiscard]] bool IsOperatorChange(const CBLSLazyPublicKey& key, const std::optional<ProvenOperatorKey>& key_bls24) const
+    {
+        return pubKeyOperator != key ||
+               (key_bls24 && HasOperatorKeyBls24() && pubKeyOperatorBls24 != key_bls24->pubKey);
     }
 
     void ResetOperatorFields()
     {
         nVersion = ProTxVersion::LegacyBLS;
         pubKeyOperator = CBLSLazyPublicKey();
+        pubKeyOperatorBls24 = {};
         netInfo = NetInfoInterface::MakeNetInfo(nVersion);
         scriptOperatorPayout = CScript();
         nRevocationReason = CProUpRevTx::REASON_NOT_SPECIFIED;
@@ -215,6 +233,7 @@ public:
         Field_shares = 0x100000,
         Field_nEarlyPeriodBlocks = 0x200000,
         Field_nEarlyPenalty = 0x400000,
+        Field_pubKeyOperatorBls24 = 0x800000,
     };
 
 private:
@@ -250,7 +269,8 @@ private:
         DMN_STATE_MEMBER(nConsecutivePayments),
         DMN_STATE_MEMBER(platformNodeID),
         DMN_STATE_MEMBER(platformP2PPort),
-        DMN_STATE_MEMBER(platformHTTPPort)
+        DMN_STATE_MEMBER(platformHTTPPort),
+        DMN_STATE_MEMBER(pubKeyOperatorBls24)
     );
 #undef DMN_STATE_MEMBER
 
@@ -313,6 +333,10 @@ public:
                 if (obj.fields & member.mask) {
                     READWRITE(BLSEncoded(const_cast<CBLSLazyPublicKey&>(obj.state.pubKeyOperator),
                                          obj.state.OperatorKeyScheme()));
+                }
+            } else if constexpr (BaseType::mask == Field_pubKeyOperatorBls24) {
+                if (obj.fields & member.mask) {
+                    READWRITE(obj.state.pubKeyOperatorBls24);
                 }
             } else if constexpr (BaseType::mask == Field_netInfo) {
                 if (obj.fields & member.mask) {

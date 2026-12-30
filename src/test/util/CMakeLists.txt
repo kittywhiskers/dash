@@ -27,6 +27,7 @@ target_link_libraries(test_util
     core_interface
     $<TARGET_NAME_IF_EXISTS:Boost::headers>
     blst
+    PkgConfig::dashpkc
   PUBLIC
     univalue
 )

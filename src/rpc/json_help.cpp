@@ -75,8 +75,10 @@ const std::map<std::string, RPCResult> RPCRESULT_MAP{{
     RESULT_MAP_ENTRY("PoSeBanHeight", RPCResult::Type::NUM, "Height masternode was banned for Proof of Service violations"),
     RESULT_MAP_ENTRY("PoSePenalty", RPCResult::Type::NUM, "Proof of Service penalty score"),
     RESULT_MAP_ENTRY("PoSeRevivedHeight", RPCResult::Type::NUM, "Height masternode recovered from Proof of Service violations"),
+    RESULT_MAP_ENTRY("proofOperatorBls24", RPCResult::Type::STR_HEX, "Proof of possession of pubKeyOperatorBls24"),
     RESULT_MAP_ENTRY("proTxHash", RPCResult::Type::STR_HEX, "Hash of the masternode's initial ProRegTx"),
     RESULT_MAP_ENTRY("pubKeyOperator", RPCResult::Type::STR, "BLS public key used for operator signing"),
+    RESULT_MAP_ENTRY("pubKeyOperatorBls24", RPCResult::Type::STR_HEX, "BLS24-509 public key used for operator signing"),
     RESULT_MAP_ENTRY("quorumIndex", RPCResult::Type::NUM, "Quorum index. Relevant for rotation quorums only, 0 for non-rotating quorums"),
     RESULT_MAP_ENTRY("quorumHash", RPCResult::Type::STR_HEX, "Hash of the quorum"),
     RESULT_MAP_ENTRY("quorumSig", RPCResult::Type::STR_HEX, "BLS recovered threshold signature of quorum"),
@@ -205,6 +207,7 @@ RPCResult CDeterministicMNState::GetJsonHelp(const std::string& key, bool option
         GetRpcResult("earlyPeriodBlocks", /*optional=*/true),
         GetRpcResult("earlyPenalty", /*optional=*/true),
         GetRpcResult("pubKeyOperator"),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
         GetRpcResult("operatorPayoutAddress", /*optional=*/true),
     }};
 }
@@ -233,6 +236,7 @@ RPCResult CDeterministicMNStateDiff::GetJsonHelp(const std::string& key, bool op
         GetRpcResult("earlyPenalty", /*optional=*/true),
         GetRpcResult("operatorPayoutAddress", /*optional=*/true),
         GetRpcResult("pubKeyOperator", /*optional=*/true),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
         GetRpcResult("platformNodeID", /*optional=*/true),
         GetRpcResult("platformP2PPort", /*optional=*/true),
         GetRpcResult("platformHTTPPort", /*optional=*/true),
@@ -258,6 +262,8 @@ RPCResult CProRegTx::GetJsonHelp(const std::string& key, bool optional)
         GetRpcResult("earlyPeriodBlocks", /*optional=*/true),
         GetRpcResult("earlyPenalty", /*optional=*/true),
         GetRpcResult("pubKeyOperator"),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
+        GetRpcResult("proofOperatorBls24", /*optional=*/true),
         GetRpcResult("operatorReward"),
         GetRpcResult("platformNodeID", /*optional=*/true),
         GetRpcResult("platformP2PPort", /*optional=*/true),
@@ -276,6 +282,8 @@ RPCResult CProUpRegTx::GetJsonHelp(const std::string& key, bool optional)
         GetRpcResult("payoutAddress", /*optional=*/true),
         GetRpcResult("payouts", /*optional=*/true),
         GetRpcResult("pubKeyOperator"),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
+        GetRpcResult("proofOperatorBls24", /*optional=*/true),
         GetRpcResult("inputsHash"),
     }};
 }
@@ -322,6 +330,8 @@ RPCResult CProUpSharedRegTx::GetJsonHelp(const std::string& key, bool optional)
         GetRpcResult("proTxHash"),
         GetRpcResult("votingAddress"),
         GetRpcResult("pubKeyOperator"),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
+        GetRpcResult("proofOperatorBls24", /*optional=*/true),
         GetRpcResult("inputsHash"),
         {RPCResult::Type::NUM, "sigCount", "Number of signatures; must equal the share count"},
     }};
@@ -334,6 +344,8 @@ RPCResult CProUpServTx::GetJsonHelp(const std::string& key, bool optional)
         GetRpcResult("version"),
         GetRpcResult("type"),
         GetRpcResult("proTxHash"),
+        GetRpcResult("pubKeyOperatorBls24", /*optional=*/true),
+        GetRpcResult("proofOperatorBls24", /*optional=*/true),
         GetRpcResult("service", /*optional=*/true),
         GetRpcResult("addresses"),
         GetRpcResult("operatorPayoutAddress", /*optional=*/true),

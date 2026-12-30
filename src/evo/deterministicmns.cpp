@@ -591,6 +591,13 @@ void CDeterministicMNList::AddMN(const CDeterministicMNCPtr& dmn, bool fBumpTota
         throw(std::runtime_error(strprintf("%s: Can't add a masternode %s with a duplicate pubKeyOperator=%s", __func__,
                                            dmn->proTxHash.ToString(), dmn->pdmnState->OperatorKey().ToString())));
     }
+    if (dmn->pdmnState->HasOperatorKeyBls24() &&
+        !AddUniqueProperty(*dmn, dmn->pdmnState->pubKeyOperatorBls24)) {
+        mnUniquePropertyMap = mnUniquePropertyMapSaved;
+        throw(std::runtime_error(strprintf("%s: Can't add a masternode %s with a duplicate pubKeyOperatorBls24=%s", __func__,
+                                           dmn->proTxHash.ToString(),
+                                           dmn->pdmnState->pubKeyOperatorBls24.ToString())));
+    }
 
     if (dmn->nType == MnType::Evo) {
         if (dmn->pdmnState->platformNodeID != uint160() && !AddUniqueProperty(*dmn, dmn->pdmnState->platformNodeID)) {
@@ -681,6 +688,12 @@ void CDeterministicMNList::UpdateMN(const CDeterministicMN& oldDmn, const std::s
         mnUniquePropertyMap = mnUniquePropertyMapSaved;
         throw(std::runtime_error(strprintf("%s: Can't update a masternode %s with a duplicate pubKeyOperator=%s",
                                            __func__, oldDmn.proTxHash.ToString(), pdmnState->OperatorKey().ToString())));
+    }
+    if (!UpdateUniqueProperty(*dmn, oldState->pubKeyOperatorBls24, pdmnState->pubKeyOperatorBls24)) {
+        mnUniquePropertyMap = mnUniquePropertyMapSaved;
+        throw(std::runtime_error(strprintf("%s: Can't update a masternode %s with a duplicate pubKeyOperatorBls24=%s",
+                                           __func__, oldDmn.proTxHash.ToString(),
+                                           pdmnState->pubKeyOperatorBls24.ToString())));
     }
     if (dmn->nType == MnType::Evo) {
         if (!UpdateUniqueProperty(*dmn, oldState->platformNodeID, pdmnState->platformNodeID)) {
@@ -791,6 +804,13 @@ void CDeterministicMNList::RemoveMN(const uint256& proTxHash)
         mnUniquePropertyMap = mnUniquePropertyMapSaved;
         throw(std::runtime_error(strprintf("%s: Can't delete a masternode %s with a pubKeyOperator=%s", __func__,
                                            proTxHash.ToString(), dmn->pdmnState->OperatorKey().ToString())));
+    }
+    if (dmn->pdmnState->HasOperatorKeyBls24() &&
+        !DeleteUniqueProperty(*dmn, dmn->pdmnState->pubKeyOperatorBls24)) {
+        mnUniquePropertyMap = mnUniquePropertyMapSaved;
+        throw(std::runtime_error(strprintf("%s: Can't delete a masternode %s with a pubKeyOperatorBls24=%s", __func__,
+                                           proTxHash.ToString(),
+                                           dmn->pdmnState->pubKeyOperatorBls24.ToString())));
     }
 
     if (dmn->nType == MnType::Evo) {

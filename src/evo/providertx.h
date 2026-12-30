@@ -6,6 +6,7 @@
 #define BITCOIN_EVO_PROVIDERTX_H
 
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <evo/dmn_types.h>
 #include <evo/netinfo.h>
 #include <evo/specialtx.h>
@@ -26,6 +27,7 @@
 #include <ios>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdint.h>
 #include <string>
 #include <type_traits>
@@ -56,6 +58,37 @@ public:
 };
 
 using MasternodePayoutShares = std::vector<MasternodePayoutShare>;
+
+/** An operator's BLS24-509 key with its proof of possession, as a provider transaction registers it */
+struct ProvenOperatorKey {
+    bls24::EncodedPublicKey pubKey;
+    bls24::EncodedSignature proof;
+
+    SERIALIZE_METHODS(ProvenOperatorKey, obj) { READWRITE(obj.pubKey, obj.proof); }
+
+    //! Whether both are points of their groups. Says nothing about the proof
+    [[nodiscard]] bool IsWellFormed() const { return pubKey.IsValid() && proof.IsValid(); }
+    [[nodiscard]] bool IsProven() const { return IsWellFormed() && pubKey.Get()->verify_possession(*proof.Get()).has_value(); }
+};
+
+/** One byte that says whether the object follows, and the object if it does */
+struct OptionalFormatter {
+    template <typename Stream, typename T>
+    void Ser(Stream& s, const std::optional<T>& obj)
+    {
+        s << uint8_t{obj.has_value()};
+        if (obj) s << *obj;
+    }
+    template <typename Stream, typename T>
+    void Unser(Stream& s, std::optional<T>& obj)
+    {
+        uint8_t present{0};
+        s >> present;
+        if (present > 1) throw std::ios_base::failure("non-canonical optional");
+        obj.reset();
+        if (present) s >> obj.emplace();
+    }
+};
 
 /** A 65-byte compact recoverable ECDSA signature; serializes as raw bytes without a length prefix */
 using CompactSignature = std::array<unsigned char, CPubKey::COMPACT_SIGNATURE_SIZE>;
@@ -172,6 +205,7 @@ public:
     {
         return {pubKeyOperator, OperatorKeyScheme()};
     }
+    ProvenOperatorKey operatorKeyBls24; //!< from version BLS24
     CKeyID keyIDVoting;
     uint16_t nOperatorReward{0};
     CScript scriptPayout;
@@ -189,7 +223,7 @@ public:
                 obj.nVersion
         );
         if (obj.nVersion == 0 ||
-            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true)) {
+            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true, /*is_bls24=*/true)) {
             // unknown version, bail out early
             return;
         }
@@ -239,6 +273,9 @@ public:
                 obj.platformHTTPPort);
             }
         }
+        if (obj.nVersion >= ProTxVersion::BLS24) {
+            READWRITE(obj.operatorKeyBls24);
+        }
         if (!std::is_same_v<Stream, SigHashWriter>) {
             READWRITE(obj.vchSig);
         }
@@ -282,7 +319,10 @@ public:
     uint16_t platformHTTPPort{0};
     CScript scriptOperatorPayout;
     uint256 inputsHash; // replay protection
-    CBLSSignature sig;
+    //! From version BLS24: set to give a masternode its first BLS24-509 key, which raises it to this version
+    std::optional<ProvenOperatorKey> operatorKeyBls24;
+    CBLSSignature sig; //!< by the BLS12-381 key: before version BLS24, and with operatorKeyBls24
+    bls24::EncodedSignature sigBls24; //!< by the BLS24-509 key: from version BLS24
 
     SERIALIZE_METHODS(CProUpServTx, obj)
     {
@@ -290,7 +330,7 @@ public:
                 obj.nVersion
         );
         if (obj.nVersion == 0 ||
-            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true)) {
+            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true, /*is_bls24=*/true)) {
             // unknown version, bail out early
             return;
         }
@@ -314,8 +354,16 @@ public:
                 obj.platformHTTPPort);
             }
         }
+        if (obj.nVersion >= ProTxVersion::BLS24) {
+            READWRITE(Using<OptionalFormatter>(obj.operatorKeyBls24));
+        }
         if (!std::is_same_v<Stream, SigHashWriter>) {
-            READWRITE(BLSEncoded(const_cast<CBLSSignature&>(obj.sig), ProTxVersion::GetBLSScheme(obj.nVersion)));
+            if (obj.nVersion < ProTxVersion::BLS24 || obj.operatorKeyBls24) {
+                READWRITE(BLSEncoded(const_cast<CBLSSignature&>(obj.sig), ProTxVersion::GetBLSScheme(obj.nVersion)));
+            }
+            if (obj.nVersion >= ProTxVersion::BLS24) {
+                READWRITE(obj.sigBls24);
+            }
         }
     }
 
@@ -345,6 +393,8 @@ public:
     {
         return {pubKeyOperator, OperatorKeyScheme()};
     }
+    //! From version BLS24: unset keeps the key, which a new operator and a masternode without one can't
+    std::optional<ProvenOperatorKey> operatorKeyBls24;
     CKeyID keyIDVoting;
     CScript scriptPayout;
     MasternodePayoutShares payouts;
@@ -357,7 +407,7 @@ public:
                 obj.nVersion
         );
         if (obj.nVersion == 0 ||
-            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true)) {
+            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true, /*is_bls24=*/true)) {
             // unknown version, bail out early
             return;
         }
@@ -378,6 +428,9 @@ public:
         READWRITE(
                 obj.inputsHash
         );
+        if (obj.nVersion >= ProTxVersion::BLS24) {
+            READWRITE(Using<OptionalFormatter>(obj.operatorKeyBls24));
+        }
         if (!std::is_same_v<Stream, SigHashWriter>) {
             READWRITE(
                     obj.vchSig
@@ -415,7 +468,8 @@ public:
     uint256 proTxHash;
     uint16_t nReason{REASON_NOT_SPECIFIED};
     uint256 inputsHash; // replay protection
-    CBLSSignature sig;
+    CBLSSignature sig; //!< by the BLS12-381 key: before version BLS24
+    bls24::EncodedSignature sigBls24; //!< by the BLS24-509 key: from version BLS24
 
     SERIALIZE_METHODS(CProUpRevTx, obj)
     {
@@ -423,7 +477,7 @@ public:
                 obj.nVersion
         );
         if (obj.nVersion == 0 ||
-            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true)) {
+            obj.nVersion > ProTxVersion::GetMax(/*is_basic_scheme_active=*/true, /*is_extended_addr=*/true, /*is_bls24=*/true)) {
             // unknown version, bail out early
             return;
         }
@@ -433,7 +487,11 @@ public:
                 obj.inputsHash
         );
         if (!std::is_same_v<Stream, SigHashWriter>) {
-            READWRITE(BLSEncoded(const_cast<CBLSSignature&>(obj.sig), ProTxVersion::GetBLSScheme(obj.nVersion)));
+            if (obj.nVersion >= ProTxVersion::BLS24) {
+                READWRITE(obj.sigBls24);
+            } else {
+                READWRITE(BLSEncoded(const_cast<CBLSSignature&>(obj.sig), ProTxVersion::GetBLSScheme(obj.nVersion)));
+            }
         }
     }
 
@@ -535,6 +593,8 @@ class CProUpSharedRegTx
 public:
     static constexpr auto SPECIALTX_TYPE = TRANSACTION_PROVIDER_UPDATE_SHARED_REGISTRAR;
     static constexpr uint16_t CURRENT_VERSION = 1;
+    //! From DEPLOYMENT_PQAI: raises the masternode to ProTxVersion::BLS24, and is all that one there takes
+    static constexpr uint16_t BLS24_VERSION = 2;
 
     uint16_t nVersion{CURRENT_VERSION};
     uint256 proTxHash;
@@ -544,6 +604,7 @@ public:
     {
         return {pubKeyOperator, OperatorKeyScheme()};
     }
+    std::optional<ProvenOperatorKey> operatorKeyBls24; //!< from BLS24_VERSION, as in CProUpRegTx
     CKeyID keyIDVoting;
     uint256 inputsHash; // replay protection
     // One signature per share, in share order; a shared registrar update requires unanimity
@@ -554,6 +615,9 @@ public:
         READWRITE(obj.nVersion, obj.proTxHash,
                   BLSEncoded(const_cast<CBLSLazyPublicKey&>(obj.pubKeyOperator), obj.OperatorKeyScheme()),
                   obj.keyIDVoting, obj.inputsHash);
+        if (obj.nVersion >= BLS24_VERSION) {
+            READWRITE(Using<OptionalFormatter>(obj.operatorKeyBls24));
+        }
         if (!std::is_same_v<Stream, SigHashWriter>) {
             uint8_t sig_count{0};
             SER_WRITE(obj, sig_count = static_cast<uint8_t>(obj.vchSigs.size()));

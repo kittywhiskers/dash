@@ -19,24 +19,25 @@ enum : uint16_t {
     LegacyBLS = 1,
     BasicBLS = 2,
     ExtAddr = 3,
+    BLS24 = 4,
 };
 
 /** Get highest permissible ProTx version based on flags set. */
-[[nodiscard]] constexpr uint16_t GetMax(const bool is_basic_scheme_active, const bool is_extended_addr)
+[[nodiscard]] constexpr uint16_t GetMax(const bool is_basic_scheme_active, const bool is_extended_addr, const bool is_bls24)
 {
     if (is_basic_scheme_active) {
         if (is_extended_addr) {
             // Requires *both* forks to be active to use extended addresses. is_basic_scheme_active could
             // be set to false due to RPC specialization, so we must evaluate is_extended_addr *last* to
             // avoid accidentally upgrading a legacy BLS node to basic BLS due to v24 activation.
-            return ProTxVersion::ExtAddr;
+            return is_bls24 ? ProTxVersion::BLS24 : ProTxVersion::ExtAddr;
         }
         return ProTxVersion::BasicBLS;
     }
     return ProTxVersion::LegacyBLS;
 }
 
-/** Scheme used to encode BLS data in a provider transaction or MN state of this version. */
+/** Scheme used to encode BLS12-381 data in a provider transaction or MN state of this version. */
 [[nodiscard]] constexpr BLSScheme GetBLSScheme(uint16_t version)
 {
     return version == LegacyBLS ? BLSScheme::Legacy : BLSScheme::Basic; // NOLINT(bls-legacy-scheme)

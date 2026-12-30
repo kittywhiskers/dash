@@ -154,6 +154,7 @@ target_link_libraries(bitcoinqt
     bitcoin_common
     bitcoin_util
     blst
+    PkgConfig::dashpkc
     leveldb
     univalue
     Boost::headers
@@ -311,6 +312,7 @@ if(ENABLE_IPC)
     bitcoin_node
     bitcoin_ipc
     blst
+    PkgConfig::dashpkc
   )
   set_target_properties(bitcoin-gui PROPERTIES OUTPUT_NAME dash-gui)
   import_plugins(bitcoin-gui)

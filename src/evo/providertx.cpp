@@ -328,7 +328,7 @@ bool CheckProviderNetworkFields(const std::shared_ptr<NetInfoInterface>& net_inf
 
 bool CProRegTx::IsTriviallyValid(TxValidationState& state) const
 {
-    if (nVersion == 0 || nVersion > ProTxVersion::ExtAddr) {
+    if (nVersion == 0 || nVersion > ProTxVersion::BLS24) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version");
     }
     if (nVersion < ProTxVersion::BasicBLS && nType == MnType::Evo) {
@@ -361,7 +361,8 @@ bool CProRegTx::IsTriviallyValid(TxValidationState& state) const
             return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-key-null");
         }
     }
-    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull()) {
+    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull() ||
+        (nVersion >= ProTxVersion::BLS24 && !operatorKeyBls24.IsWellFormed())) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-key-null");
     }
     if (IsShared()) {
@@ -417,6 +418,9 @@ uint256 CProRegTx::MakeSharedRegConsentHash(const CTransaction& tx) const
     }
     hw << keyIDVoting;
     hw << BLSEncoded(const_cast<CBLSLazyPublicKey&>(pubKeyOperator), OperatorKeyScheme());
+    if (nVersion >= ProTxVersion::BLS24) {
+        hw << operatorKeyBls24;
+    }
     hw << nOperatorReward;
     hw << static_cast<uint8_t>(shares.size());
     for (const auto& share : shares) {
@@ -452,7 +456,7 @@ std::string CProRegTx::MakeSignString(bool is_test_chain) const
 
 bool CProUpServTx::IsTriviallyValid(TxValidationState& state) const
 {
-    if (nVersion == 0 || nVersion > ProTxVersion::ExtAddr) {
+    if (nVersion == 0 || nVersion > ProTxVersion::BLS24) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version");
     }
     if (nVersion < ProTxVersion::BasicBLS && nType == MnType::Evo) {
@@ -460,6 +464,9 @@ bool CProUpServTx::IsTriviallyValid(TxValidationState& state) const
     }
     if (!IsValidMnType(nType)) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-type");
+    }
+    if (operatorKeyBls24 && !operatorKeyBls24->IsWellFormed()) {
+        return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-key-null");
     }
     if (netInfo->CanStorePlatform() != (nVersion >= ProTxVersion::ExtAddr)) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-netinfo-version");
@@ -477,14 +484,15 @@ bool CProUpServTx::IsTriviallyValid(TxValidationState& state) const
 
 bool CProUpRegTx::IsTriviallyValid(TxValidationState& state) const
 {
-    if (nVersion == 0 || nVersion > ProTxVersion::ExtAddr) {
+    if (nVersion == 0 || nVersion > ProTxVersion::BLS24) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version");
     }
     if (nMode != 0) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-mode");
     }
 
-    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull()) {
+    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull() ||
+        (operatorKeyBls24 && !operatorKeyBls24->IsWellFormed())) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-key-null");
     }
     if (!IsPayoutListTriviallyValid(GetOwnerPayouts(*this), CKeyID{}, keyIDVoting, state)) return false;
@@ -493,7 +501,7 @@ bool CProUpRegTx::IsTriviallyValid(TxValidationState& state) const
 
 bool CProUpRevTx::IsTriviallyValid(TxValidationState& state) const
 {
-    if (nVersion == 0 || nVersion > ProTxVersion::ExtAddr) {
+    if (nVersion == 0 || nVersion > ProTxVersion::BLS24) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-protx-version");
     }
 
@@ -576,7 +584,8 @@ bool CProUpSharedRegTx::IsTriviallyValid(TxValidationState& state) const
     if (nVersion == 0 || nVersion > CURRENT_VERSION) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-proupsharedreg-version");
     }
-    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull()) {
+    if (!pubKeyOperator.Get().IsValid() || keyIDVoting.IsNull() ||
+        (operatorKeyBls24 && !operatorKeyBls24->IsWellFormed())) {
         return state.Invalid(TxValidationResult::TX_BAD_SPECIAL, "bad-protx-key-null");
     }
     if (vchSigs.empty() || vchSigs.size() > CProRegTx::MAX_SHARES) {
