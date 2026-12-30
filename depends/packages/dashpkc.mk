@@ -11,7 +11,7 @@ $(package)_fetched_id:=$($(package)_cache_sha256_hash)
 $(package)_extra_sources:=$($(package)_cache_file_name)
 $(package)_dependencies:=native_rust $(dashpkc_native_packages) rust_stdlib
 $(package)_bazel_target:=//pkgs/pkc/ffi/cxx:dashpkc++.install
-$(package)_bazel_options:=-c opt --//bazel:portable --//bazel:static
+$(package)_bazel_options:=-c opt --//bazel:portable --//bazel:static --//pkgs/pkc/ffi/cxx:stateful
 
 # The Bazel platform of each host.
 $(package)_platform_x86_64_linux:=linux_x86_64_glibc
