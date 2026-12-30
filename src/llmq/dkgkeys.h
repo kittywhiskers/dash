@@ -30,7 +30,7 @@ struct ShareContext {
 };
 
 //! A share of a member's secret, encrypted to the operator key of the member at an index
-class EncryptedShare : public CurveValue<CBLSIESEncryptedObject<CBLSSecretKey>>
+class EncryptedShare : public CurveValue<CBLSIESEncryptedObject<CBLSSecretKey>, bls24::EncodedEnvelope>
 {
 public:
     using CurveValue::CurveValue;
@@ -40,41 +40,60 @@ public:
                                                       const ShareContext& context) const;
 
     template <typename Stream>
-    void SerializeAs(Stream& s, Consensus::LLMQCurve, BLSScheme = BLSScheme::Basic) const
+    void SerializeAs(Stream& s, Consensus::LLMQCurve curve, BLSScheme = BLSScheme::Basic) const
     {
-        s << m_value;
+        if (curve == Consensus::LLMQCurve::BLS24_509) {
+            s << Bls24();
+        } else {
+            s << Bls12();
+        }
     }
 
     template <typename Stream>
-    void UnserializeAs(Stream& s, Consensus::LLMQCurve, BLSScheme = BLSScheme::Basic)
+    void UnserializeAs(Stream& s, Consensus::LLMQCurve curve, BLSScheme = BLSScheme::Basic)
     {
-        s >> m_value;
+        if (curve == Consensus::LLMQCurve::BLS24_509) {
+            s >> m_value.emplace<1>();
+        } else {
+            s >> m_value.emplace<0>();
+        }
     }
 };
 
 //! The shares of a member's secret for all members of the quorum, in the order of the members
-class EncryptedShares : public CurveValue<CBLSIESMultiRecipientObjects<CBLSSecretKey>>
+class EncryptedShares : public CurveValue<CBLSIESMultiRecipientObjects<CBLSSecretKey>, bls24::EncodedMultiEnvelope>
 {
 public:
     using CurveValue::CurveValue;
 
-    [[nodiscard]] size_t size() const { return m_value.blobs.size(); }
+    [[nodiscard]] size_t size() const { return Bls12().blobs.size() + Bls24().ciphertexts.size(); }
     //! The index must be less than the size
     [[nodiscard]] EncryptedShare Get(size_t index) const
     {
+        if (Curve() == Consensus::LLMQCurve::BLS24_509) {
+            return bls24::EncodedEnvelope{Bls24().ephemeral_pk, Bls24().ciphertexts[index]};
+        }
         return CBLSIESEncryptedObject<CBLSSecretKey>{Bls12().ephemeralPubKey, Bls12().ivSeed, Bls12().blobs[index]};
     }
 
     template <typename Stream>
-    void SerializeAs(Stream& s, Consensus::LLMQCurve, BLSScheme = BLSScheme::Basic) const
+    void SerializeAs(Stream& s, Consensus::LLMQCurve curve, BLSScheme = BLSScheme::Basic) const
     {
-        s << m_value;
+        if (curve == Consensus::LLMQCurve::BLS24_509) {
+            s << Bls24();
+        } else {
+            s << Bls12();
+        }
     }
 
     template <typename Stream>
-    void UnserializeAs(Stream& s, Consensus::LLMQCurve, BLSScheme = BLSScheme::Basic)
+    void UnserializeAs(Stream& s, Consensus::LLMQCurve curve, BLSScheme = BLSScheme::Basic)
     {
-        s >> m_value;
+        if (curve == Consensus::LLMQCurve::BLS24_509) {
+            s >> m_value.emplace<1>();
+        } else {
+            s >> m_value.emplace<0>();
+        }
     }
 };
 

@@ -11,7 +11,9 @@
 #include <span.h>
 #include <uint256.h>
 
+#include <array>
 #include <cstddef>
+#include <vector>
 
 class CDeterministicMNState;
 
@@ -20,7 +22,10 @@ namespace llmq {
 class KeyScheme
 {
 public:
-    static const KeyScheme& Get(Consensus::LLMQCurve) { return Bls12(); }
+    static const KeyScheme& Get(Consensus::LLMQCurve curve)
+    {
+        return curve == Consensus::LLMQCurve::BLS24_509 ? Bls24() : Bls12();
+    }
     static const KeyScheme& Get(Consensus::LLMQType type) { return Get(Consensus::CurveOf(type)); }
 
     //! Encoded sizes
@@ -33,6 +38,8 @@ public:
 
 public:
     virtual ~KeyScheme() = default;
+
+    static constexpr std::array ALL_CURVES{Consensus::LLMQCurve::BLS12_381, Consensus::LLMQCurve::BLS24_509};
 
     //! The curve, for code that is about one of them only
     [[nodiscard]] virtual Consensus::LLMQCurve Curve() const = 0;
@@ -52,7 +59,12 @@ public:
 
 private:
     static const KeyScheme& Bls12();
+    static const KeyScheme& Bls24();
 };
+
+//! Whether each signature is a valid one on BLS24-509. Sound for keys that are known to be owned only
+[[nodiscard]] std::vector<bool> VerifyEachBls24(Span<const QuorumSig> sigs, Span<const QuorumPubKey> keys,
+                                                Span<const uint256> hashes);
 } // namespace llmq
 
 #endif // BITCOIN_LLMQ_SCHEME_H

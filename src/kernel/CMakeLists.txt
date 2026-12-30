@@ -67,6 +67,7 @@ add_library(bitcoinkernel STATIC EXCLUDE_FROM_ALL
   ../llmq/quorums.cpp
   ../llmq/quorumsman.cpp
   ../llmq/scheme.cpp
+  ../llmq/scheme_bls24.cpp
   ../llmq/signhash.cpp
   ../llmq/snapshot.cpp
   ../llmq/utils.cpp

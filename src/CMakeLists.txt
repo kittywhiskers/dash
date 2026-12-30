@@ -388,6 +388,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   llmq/quorums.cpp
   llmq/quorumsman.cpp
   llmq/scheme.cpp
+  llmq/scheme_bls24.cpp
   llmq/signhash.cpp
   llmq/signing.cpp
   llmq/signing_shares.cpp
