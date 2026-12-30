@@ -1265,6 +1265,12 @@ class MasternodeInfo:
         self.keyOperatorBls24 = bls_ret['secret']
         self.operatorKeyBls24 = bls_ret['operatorKeyBls24']
 
+    def get_operator_args(self) -> List[str]:
+        args = [f'-masternodeblsprivkey={self.keyOperator}']
+        if self.keyOperatorBls24:
+            args.append(f'-masternodebls24privkey={self.keyOperatorBls24}')
+        return args
+
     def register_fund_miniwallet(self, node: TestNode, wallet: MiniWallet, port: int, operator_reward: int = 0,
                                  platform_node_id: str = "", addrs_platform_p2p: int = 0, addrs_platform_https: int = 0) -> str:
         """Like register_fund(), with a transaction made in Python and funded by MiniWallet. Returns the txid."""
@@ -1789,7 +1795,7 @@ class DashTestFramework(BitcoinTestFramework):
         self.dynamically_initialize_datadir(mn_idx)
         node_info = self.add_dynamically_node(self.extra_args[0])
 
-        args = ['-masternodeblsprivkey=%s' % created_mn_info.keyOperator] + node_info.extra_args + (extra_args or [])
+        args = created_mn_info.get_operator_args() + node_info.extra_args + (extra_args or [])
         self.start_node(mn_idx, args)
 
         for mn_info in self.mninfo: # type: MasternodeInfo
@@ -2043,7 +2049,7 @@ class DashTestFramework(BitcoinTestFramework):
         force_finish_mnsync(mninfo.get_node(self))
 
     def _masternode_start_args(self, mninfo: MasternodeInfo, extra_args=None):
-        args = ['-masternodeblsprivkey=%s' % mninfo.keyOperator] + self.extra_args[mninfo.nodeIdx]
+        args = mninfo.get_operator_args() + self.extra_args[mninfo.nodeIdx]
         if extra_args is not None:
             args += extra_args
         return args
@@ -2405,7 +2411,7 @@ class DashTestFramework(BitcoinTestFramework):
                 # one that enters late has missed the messages sent so far, so every member has to be
                 # in before the DKG moves on. A DKG with fewer members than the type's minimum size
                 # never starts.
-                min_size = {"llmq_test_dip0024": self.llmq_min_size_dip0024, "llmq_test_v17": 2}.get(llmq_type, self.llmq_threshold)
+                min_size = {"llmq_test_dip0024": self.llmq_min_size_dip0024, "llmq_test_dip0024_bls24": 4, "llmq_test_v17": 2}.get(llmq_type, self.llmq_threshold)
                 if len(type_members) >= min_size and len(statuses.get(llmq_type, [])) < len(type_members & online):
                     return False
             if check_received_messages is not None:
@@ -2467,7 +2473,7 @@ class DashTestFramework(BitcoinTestFramework):
     def node_quorum_commitment_types(self, node, quorum_hash):
         s = node.quorum("dkgstatus")
         return {c["llmqType"] for c in s.get("minableCommitments", [])
-                if c["quorumHash"] == quorum_hash and c["quorumPublicKey"] != '0' * 96}
+                if c["quorumHash"] == quorum_hash and set(c["quorumPublicKey"]) != {'0'}}
 
     def node_has_quorum_commitment(self, node, quorum_hash, llmq_type):
         return llmq_type in self.node_quorum_commitment_types(node, quorum_hash)
@@ -2704,17 +2710,18 @@ class DashTestFramework(BitcoinTestFramework):
 
         return (set(new_quorums_list) - set(quorums)).pop()
 
-    def mine_cycle_quorum(self, require_known_predictions=False):
+    def mine_cycle_quorum(self, require_known_predictions=False, llmq_type_name="llmq_test_dip0024", llmq_type=103,
+                          llmq_size=None):
         spork21_active = self.nodes[0].spork('show')['SPORK_21_QUORUM_ALL_CONNECTED'] <= 1
         spork23_active = self.nodes[0].spork('show')['SPORK_23_QUORUM_POSE'] <= 1
 
-        llmq_type_name="llmq_test_dip0024"
-        llmq_type=103
+        if llmq_size is None:
+            llmq_size = self.llmq_size_dip0024
         llmq_cycle_len = 24
-        expected_connections = (self.llmq_size_dip0024 - 1) if spork21_active else 2
-        expected_members = self.llmq_size_dip0024
-        expected_contributions = self.llmq_size_dip0024
-        expected_commitments = self.llmq_size_dip0024
+        expected_connections = (llmq_size - 1) if spork21_active else 2
+        expected_members = llmq_size
+        expected_contributions = llmq_size
+        expected_commitments = llmq_size
         mninfos_online = self.mninfo.copy()
         expected_complaints=0
         expected_justifications=0

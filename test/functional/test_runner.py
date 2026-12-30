@@ -122,6 +122,7 @@ BASE_SCRIPTS = [
     'feature_quorum_proof_chain.py',
     'feature_masternode_bls24_key.py',
     'feature_masternode_payout_shares.py',
+    'feature_llmq_bls24.py', # NOTE: needs dash_hash to pass
     'feature_masternode_shares.py',
     'feature_llmq_signing.py --spork21', # NOTE: needs dash_hash to pass
     'feature_llmq_simplepose_capabilities.py --disable-spork23', # NOTE: needs dash_hash to pass
