@@ -32,7 +32,9 @@ class Span;
 
 class CBlock;
 class CBlockIndex;
+class CDeterministicMNList;
 class CDeterministicMNManager;
+class CDeterministicMNState;
 class ChainstateManager;
 class SporkReader;
 namespace llmq {
@@ -152,6 +154,15 @@ public:
 private:
     const bool m_prev;
 };
+
+//! Whether a quorum type is enabled for the quorum with this base block. All indexes of a rotating cycle on BLS24-509 go by
+//! the first one: they share a quarter, which only the block of that one stores for every node.
+bool IsQuorumEnabled(const ChainstateManager& chainman, Consensus::LLMQType llmqType, gsl::not_null<const CBlockIndex*> base_index);
+
+//! Whether at least four fifths of the selectable masternodes of the list that a quorum type draws from (its Evo
+//! masternodes for a type that draws only those) have an operator key on BLS24-509. Below that share a quorum type on
+//! that curve takes no members (dips#201, "Members").
+bool HasBls24KeyShare(const CDeterministicMNList& mn_list, bool evo_only);
 
 // includes members which failed DKG
 std::vector<CDeterministicMNCPtr> GetAllQuorumMembers(Consensus::LLMQType llmqType, const UtilParameters& util_params,

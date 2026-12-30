@@ -1586,4 +1586,60 @@ BOOST_AUTO_TEST_CASE(rotation_legacy_cycles)
     BOOST_CHECK(!llmq::utils::IsLegacyRotationCycle(mainnet->GetConsensus(), index));
 }
 
+BOOST_AUTO_TEST_CASE(bls24_types_draw_members_while_four_fifths_have_a_key)
+{
+    // The share is counted over the masternodes a type draws from: all selectable ones, or the selectable Evo
+    // masternodes for a type that draws only those. Banned ones count on neither side.
+    struct Group {
+        int count;
+        MnType type{MnType::Regular};
+        bool key{false};
+        bool banned{false};
+    };
+    const auto list_with{[](const std::vector<Group>& groups) {
+        CDeterministicMNList list{uint256::ONE, /*_height=*/1, /*_totalRegisteredCount=*/0};
+        uint64_t n{0};
+        for (const auto& group : groups) {
+            for (int i = 0; i < group.count; ++i) {
+                ++n;
+                auto state{std::make_shared<CDeterministicMNState>()};
+                state->nVersion = ProTxVersion::BasicBLS;
+                state->netInfo = NetInfoInterface::MakeNetInfo(state->nVersion);
+                uint160 owner;
+                std::copy_n(ArithToUint256(arith_uint256{n}).begin(), owner.size(), owner.begin());
+                state->keyIDOwner = CKeyID{owner};
+                if (group.type == MnType::Evo) {
+                    std::copy_n(ArithToUint256(arith_uint256{n}).begin(), state->platformNodeID.size(),
+                                state->platformNodeID.begin());
+                }
+                if (group.key) state->pubKeyOperatorBls24 = ProviderTxBuilder::Operator::Make().Proven().pubKey;
+                if (group.banned) state->BanIfNotBanned(1);
+                auto dmn{std::make_shared<CDeterministicMN>(n, group.type)};
+                dmn->proTxHash = ArithToUint256(arith_uint256{n});
+                dmn->collateralOutpoint = COutPoint{Txid::FromUint256(dmn->proTxHash), 0};
+                dmn->pdmnState = state;
+                list.AddMN(dmn);
+            }
+        }
+        return list;
+    }};
+    const auto key_share{[&](const std::vector<Group>& groups, bool evo_only) {
+        return utils::HasBls24KeyShare(list_with(groups), evo_only);
+    }};
+    BOOST_CHECK(key_share({{8, MnType::Regular, true}, {2}}, false));
+    BOOST_CHECK(!key_share({{7, MnType::Regular, true}, {3}}, false));
+    BOOST_CHECK(key_share({{8, MnType::Regular, true}, {2}, {5, MnType::Regular, false, true}}, false));
+    BOOST_CHECK(key_share({{4, MnType::Regular, true}, {1}}, false));
+    BOOST_CHECK(!key_share({{3, MnType::Regular, true}, {1}}, false));
+
+    // Evo masternodes: four of five keyed is the share for a type that draws only those, whatever the others have
+    const std::vector<Group> evo_at_share{{4, MnType::Evo, true}, {1, MnType::Evo}, {10}};
+    BOOST_CHECK(key_share(evo_at_share, true));
+    BOOST_CHECK(!key_share(evo_at_share, false));
+    const std::vector<Group> evo_below_share{{3, MnType::Evo, true}, {1, MnType::Evo}, {12, MnType::Regular, true}};
+    BOOST_CHECK(!key_share(evo_below_share, true));
+    BOOST_CHECK(key_share(evo_below_share, false));
+    BOOST_CHECK(key_share({{4, MnType::Evo, true}, {1, MnType::Evo}, {3, MnType::Evo, false, true}}, true));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
