@@ -136,7 +136,12 @@ MessageProcessingResult CQuorumBlockProcessor::ProcessMessage(const CNode& peer,
         return ret;
     }
 
-    const auto& llmq_params_opt = m_chainman.GetParams().GetLLMQ(qc.llmqType);
+    const auto [llmq_params_opt, inactive] = m_chainman.GetLLMQAtTip(qc.llmqType);
+    if (inactive) {
+        LogPrint(BCLog::LLMQ, "CQuorumBlockProcessor::%s -- commitment type %d not enabled at the tip, peer=%d\n",
+                 __func__, std23::to_underlying(qc.llmqType), peer.GetId());
+        return ret;
+    }
     if (!llmq_params_opt.has_value()) {
         LogPrint(BCLog::LLMQ, "CQuorumBlockProcessor::%s -- invalid commitment type %d from peer=%d\n", __func__,
                  std23::to_underlying(qc.llmqType), peer.GetId());

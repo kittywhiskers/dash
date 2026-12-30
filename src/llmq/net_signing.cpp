@@ -15,13 +15,12 @@
 #include <streams.h>
 #include <util/std23.h>
 #include <util/thread.h>
+#include <validation.h>
 #include <validationinterface.h>
 
 #include <bls/bls.h>
-#include <chainparams.h>
 #include <ctpl_stl.h>
 #include <cxxtimer.hpp>
-#include <kernel/cs_main.h>
 #include <llmq/params.h>
 #include <llmq/sigbatch.h>
 #include <llmq/types.h>
@@ -80,7 +79,13 @@ void NetSigning::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataS
         WITH_LOCK(cs_main, m_peer_manager->PeerEraseObjectRequest(pfrom.GetId(), CInv{MSG_QUORUM_RECOVERED_SIG,
                                                                                       recoveredSig->GetHash()}));
 
-        if (!Params().GetLLMQ(recoveredSig->getLlmqType()).has_value()) {
+        const auto llmq{m_chainman.GetLLMQAtTip(recoveredSig->getLlmqType())};
+        if (llmq.inactive) {
+            LogPrint(BCLog::LLMQ_SIGS, "NetSigning::%s -- recovered sig of llmqType[%d] not enabled at the tip, peer=%d\n",
+                     __func__, std23::to_underlying(recoveredSig->getLlmqType()), pfrom.GetId());
+            return;
+        }
+        if (!llmq.params.has_value()) {
             BanNode(pfrom.GetId(), /*mark_shares_banned=*/false);
             return;
         }
@@ -109,7 +114,13 @@ void NetSigning::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataS
             // caches are keyed by LLMQ type and only pre-seeded for Params().GetConsensus().llmqs,
             // so an unknown type would default-construct a zero-capacity cache and abort the node.
             // The sibling handlers (QSIGREC, QSIGSESANN, QFCOMMITMENT, QGETDATA) gate the same way.
-            if (!Params().GetLLMQ(sigShare.getLlmqType()).has_value()) {
+            const auto llmq{m_chainman.GetLLMQAtTip(sigShare.getLlmqType())};
+            if (llmq.inactive) {
+                LogPrint(BCLog::LLMQ_SIGS, "NetSigning::%s -- sig share of llmqType[%d] not enabled at the tip, peer=%d\n",
+                         __func__, std23::to_underlying(sigShare.getLlmqType()), pfrom.GetId());
+                continue;
+            }
+            if (!llmq.params.has_value()) {
                 LogPrint(BCLog::LLMQ_SIGS, "NetSigning::%s -- invalid llmqType[%d] from peer=%d\n", __func__,
                          std23::to_underlying(sigShare.getLlmqType()), pfrom.GetId());
                 BanNode(pfrom.GetId());

@@ -74,7 +74,7 @@ struct DashMessageTestingSetup : public TestingSetup {
                                                                          /*signer=*/nullptr, *m_node.sigman,
                                                                          *m_node.chainlocks, *m_node.chainman,
                                                                          *m_node.mempool, *m_node.mn_sync));
-        m_node.peerman->AddExtraHandler(std::make_unique<llmq::NetSigning>(m_node.peerman.get(), m_node.validation_signals.get(), *m_node.sigman,
+        m_node.peerman->AddExtraHandler(std::make_unique<llmq::NetSigning>(m_node.peerman.get(), m_node.validation_signals.get(), *m_node.chainman, *m_node.sigman,
                                                                            /*shares_manager=*/nullptr, *m_node.sporkman));
         m_node.peerman->AddExtraHandler(
             std::make_unique<llmq::NetQuorum>(m_node.peerman.get(), *m_node.connman,

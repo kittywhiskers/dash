@@ -583,7 +583,7 @@ static UniValue quorum_sign_helper(const JSONRPCRequest& request, Consensus::LLM
 
     const ChainstateManager& chainman = EnsureChainman(node);
 
-    const auto llmq_params_opt = Params().GetLLMQ(llmqType);
+    const auto llmq_params_opt{chainman.GetLLMQAtTip(llmqType).params};
     if (!llmq_params_opt.has_value()) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "invalid LLMQ type");
     }
@@ -1112,7 +1112,8 @@ static RPCHelpMan quorum_dkginfo()
 
         // The future predecessor is not mined yet, but both DIP0024 conditions are pure height
         // checks (buried deployment); evaluate them at the future height and let pindexTip stand
-        // in for the rest (versionbits TESTDUMMY is monotonic once active).
+        // in for the rest (versionbits TESTDUMMY and PQAI2 are monotonic once active). A cycle that
+        // PQAI2 is going to be active for but is not at the tip is left out.
         return chainman.IsQuorumTypeEnabled(llmq_type, pindexTip,
                                             /*optDIP0024IsActive=*/quorum_base_height >=
                                                 consensus.DeploymentHeight(Consensus::DEPLOYMENT_DIP0024),

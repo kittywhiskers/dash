@@ -95,6 +95,11 @@ bool ActiveDKGSessionHandler::InitNewQuorum(gsl::not_null<const CBlockIndex*> pQ
     if (!DeploymentActiveAfter(pQuorumBaseBlockIndex, Params().GetConsensus(), Consensus::DEPLOYMENT_V19)) {
         return false;
     }
+    // A type on BLS24-509 runs no session, not even an empty one, before it is enabled
+    if (Consensus::CurveOf(params.type) == Consensus::LLMQCurve::BLS24_509 &&
+        !utils::IsQuorumEnabled(m_chainman, params.type, pQuorumBaseBlockIndex)) {
+        return false;
+    }
 
     {
         std::shared_ptr<CDKGSession> previous_session;

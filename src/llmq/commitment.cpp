@@ -257,7 +257,7 @@ bool CFinalCommitment::VerifySizes(const Consensus::LLMQParams& params) const
 
 bool CheckLLMQCommitment(const llmq::UtilParameters& util_params, const CFinalCommitmentTxPayload& qcTx, TxValidationState& state)
 {
-    const auto& llmq_params_opt = util_params.m_chainman.GetConsensus().GetLLMQ(qcTx.commitment.llmqType);
+    const auto llmq_params_opt{util_params.m_chainman.GetKnownLLMQ(qcTx.commitment.llmqType, util_params.m_base_index)};
     if (!llmq_params_opt.has_value()) {
         LogPrint(BCLog::LLMQ, "CFinalCommitment -- h[%d] GetLLMQ failed for llmqType[%d]\n",
                  util_params.m_base_index->nHeight, std23::to_underlying(qcTx.commitment.llmqType));

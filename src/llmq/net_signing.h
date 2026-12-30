@@ -34,6 +34,7 @@ class CRecoveredSig;
 } // namespace llmq
 struct StaticSaltedHasher;
 
+class ChainstateManager;
 class CSporkManager;
 
 namespace llmq {
@@ -54,10 +55,11 @@ std::vector<CBatchedSigShares> UnserializeBatchedSigShares(DataStream& vRecv);
 class NetSigning final : public NetHandler, public CValidationInterface
 {
 public:
-    NetSigning(PeerManagerInternal* peer_manager, ValidationSignals* signals, CSigningManager& sig_manager,
-               CSigSharesManager* shares_manager, const CSporkManager& sporkman) :
+    NetSigning(PeerManagerInternal* peer_manager, ValidationSignals* signals, const ChainstateManager& chainman,
+               CSigningManager& sig_manager, CSigSharesManager* shares_manager, const CSporkManager& sporkman) :
         NetHandler(peer_manager),
         m_signals{signals},
+        m_chainman{chainman},
         m_sig_manager{sig_manager},
         m_shares_manager{shares_manager},
         m_sporkman{sporkman}
@@ -97,6 +99,7 @@ private:
 
 private:
     ValidationSignals* const m_signals;
+    const ChainstateManager& m_chainman;
     CSigningManager& m_sig_manager;
     CSigSharesManager* m_shares_manager;
     const CSporkManager& m_sporkman;

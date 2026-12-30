@@ -309,7 +309,12 @@ void CSigSharesManager::UnregisterRecoveryInterface()
 bool CSigSharesManager::ProcessMessageSigSesAnn(const CNode& pfrom, const CSigSesAnn& ann)
 {
     auto llmqType = ann.getLlmqType();
-    const auto& llmq_params_opt = Params().GetLLMQ(llmqType);
+    const auto [llmq_params_opt, inactive] = m_chainman.GetLLMQAtTip(llmqType);
+    if (inactive) {
+        LogPrint(BCLog::LLMQ_SIGS, "CSigSharesManager::%s -- llmqType[%d] not enabled at the tip, node=%d\n", __func__,
+                 std23::to_underlying(llmqType), pfrom.GetId());
+        return true;
+    }
     if (!llmq_params_opt.has_value()) {
         return false;
     }
@@ -929,6 +934,8 @@ bool CSigSharesManager::AsyncSignIfMember(Consensus::LLMQType llmqType, const ui
     AssertLockNotHeld(cs_pendingSigns);
 
     if (m_mn_activeman.GetProTxHash().IsNull()) return false;
+    const auto llmq_params_opt{m_chainman.GetLLMQAtTip(llmqType).params};
+    if (!llmq_params_opt.has_value()) return false;
 
     auto quorum = [&]() {
         if (quorumHash.IsNull()) {
@@ -938,10 +945,8 @@ bool CSigSharesManager::AsyncSignIfMember(Consensus::LLMQType llmqType, const ui
             // But at least it shouldn't be possible to get conflicting recovered signatures
             // TODO fix this by re-signing when the next block arrives, but only when that block results in a change of
             // the quorum list and no recovered signature has been created in the mean time
-            const auto& llmq_params_opt = Params().GetLLMQ(llmqType);
-            assert(llmq_params_opt.has_value());
             CChain& active_chain = *WITH_LOCK(::cs_main, return &m_chainman.ActiveChain());
-            return SelectQuorumForSigning(llmq_params_opt.value(), active_chain, qman, id);
+            return SelectQuorumForSigning(*llmq_params_opt, active_chain, qman, id);
         } else {
             return qman.GetQuorum(llmqType, quorumHash);
         }
