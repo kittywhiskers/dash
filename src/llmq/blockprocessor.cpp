@@ -1122,7 +1122,8 @@ std::shared_ptr<const SigningRecords> CQuorumBlockProcessor::GetSigningRecords(g
             return cached;
         }
         for (const auto& params : m_chainman.GetConsensus().llmqs) {
-            if (params.is_single_member()) {
+            // The votes this is for cost PoSe, which quorums on BLS24-509 have no part in yet
+            if (params.is_single_member() || Consensus::CurveOf(params.type) == Consensus::LLMQCurve::BLS24_509) {
                 continue;
             }
             const bool rotation{IsQuorumRotationEnabled(m_chainman.GetConsensus(), params, pindex)};

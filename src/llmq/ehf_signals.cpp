@@ -135,6 +135,10 @@ void CEHFSignalsHandler::trySignEHFSignal(int bit, const CBlockIndex* const pind
 
 RecoveredSigResult CEHFSignalsHandler::HandleNewRecoveredSig(const CRecoveredSig& recoveredSig)
 {
+    // A quorum on BLS24-509 signs for no role yet
+    if (Consensus::CurveOf(recoveredSig.getLlmqType()) == Consensus::LLMQCurve::BLS24_509) {
+        return std::monostate{};
+    }
     if (g_txindex) {
         g_txindex->BlockUntilSyncedToCurrentChain();
     }
