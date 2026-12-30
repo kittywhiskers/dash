@@ -34,6 +34,7 @@
 #include <llmq/cache.h>
 #include <llmq/params.h>
 #include <llmq/quorums.h>
+#include <llmq/scheme.h>
 #include <llmq/types.h>
 #include <net_processing.h>
 #include <netaddress.h>
@@ -348,6 +349,15 @@ bool NetQuorum::ProcessContribQGETDATA(DataStream& ssResponseData, const CQuorum
     return false;
 }
 
+bool NetQuorum::HoldsOperatorKey(const CQuorum& quorum, int member_idx) const
+{
+    const KeyScheme& scheme{KeyScheme::Get(quorum.params.type)};
+    if (scheme.Curve() != Consensus::LLMQCurve::BLS24_509) return true;
+    if (m_nodeman == nullptr) return false;
+    const QuorumPubKey key{m_nodeman->GetQuorumPubKey(quorum.params.type)};
+    return key.IsValid() && key == scheme.OperatorKey(*quorum.members[member_idx]->pdmnState);
+}
+
 bool NetQuorum::ProcessContribQDATA(const CNode& pfrom, DataStream& vRecv,
                                     CQuorum& quorum, const CQuorumDataRequest& request)
 {
@@ -371,6 +381,14 @@ bool NetQuorum::ProcessContribQDATA(const CNode& pfrom, DataStream& vRecv,
         LogPrint(BCLog::LLMQ, "NetQuorum::%s -- %s: Not a member of the quorum, from peer=%d\n",
                  __func__, NetMsgType::QDATA, pfrom.GetId());
         return false;
+    }
+
+    // Without the member's key on BLS24-509 no share decrypts, which is no fault of the peer; the verification vector
+    // that came with them is kept
+    if (!HoldsOperatorKey(quorum, memberIdx)) {
+        LogPrint(BCLog::LLMQ, "NetQuorum::%s -- %s: No operator key on BLS24-509 of the member, from peer=%d\n",
+                 __func__, NetMsgType::QDATA, pfrom.GetId());
+        return true;
     }
 
     std::vector<EncryptedShare> vecEncrypted;
@@ -568,7 +586,7 @@ void NetQuorum::TriggerQuorumDataRecoveryThreads(gsl::not_null<const CBlockIndex
                 if (!pQuorum->HasVerificationVector()) {
                     nDataMask |= CQuorumDataRequest::QUORUM_VERIFICATION_VECTOR;
                 }
-                if (!pQuorum->GetSkShare().IsValid()) {
+                if (!pQuorum->GetSkShare().IsValid() && HoldsOperatorKey(*pQuorum, pQuorum->GetMemberIndex(proTxHash))) {
                     nDataMask |= CQuorumDataRequest::ENCRYPTED_CONTRIBUTIONS;
                 }
                 if (nDataMask != 0) {

@@ -179,10 +179,12 @@ protected:
     Uint256HashSet validCommitments GUARDED_BY(invCs);
 
 public:
+    //! my_operator_key: the one the node holds for quorums of the type. A node that does not hold the key its member
+    //! registered on BLS24-509 takes no part in the session, as if it were no member.
     CDKGSession(CBLSWorker& _blsWorker, CDeterministicMNManager& dmnman, CDKGDebugManager& _dkgDebugManager,
                 CDKGSessionManager& _dkgManager, CQuorumSnapshotManager& qsnapman, const ChainstateManager& chainman,
                 const CBlockIndex* pQuorumBaseBlockIndex, const Consensus::LLMQParams& _params,
-                const uint256& _myProTxHash, int _quorumIndex);
+                const uint256& _myProTxHash, const QuorumPubKey& my_operator_key, int _quorumIndex);
     virtual ~CDKGSession();
 
     //! A session without enough members must not be used
