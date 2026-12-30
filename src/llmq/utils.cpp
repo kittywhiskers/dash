@@ -589,7 +589,8 @@ namespace llmq {
 bool IsLargeQuorumType(const Consensus::LLMQType llmqType)
 {
     return llmqType == Consensus::LLMQType::LLMQ_100_67 || llmqType == Consensus::LLMQType::LLMQ_400_60 ||
-           llmqType == Consensus::LLMQType::LLMQ_400_85;
+           llmqType == Consensus::LLMQType::LLMQ_400_85 || llmqType == Consensus::LLMQType::LLMQ_100_67_BLS24 ||
+           llmqType == Consensus::LLMQType::LLMQ_100_67_CL_BLS24 || llmqType == Consensus::LLMQType::LLMQ_100_85_BLS24;
 }
 
 static bool EvalSpork(const Consensus::LLMQType llmqType, const int64_t spork_value)

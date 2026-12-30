@@ -136,7 +136,7 @@ static constexpr size_t EVO_SNAPSHOT_MAX_HASH_PREFIX_RUN{8};
 // Every historical entry costs a full traversal, sort, and canonical hash of
 // the reconstructed list, so a few hundred bytes of zero-operation diffs could
 // otherwise drag a maximum-size list across every planned work block: the
-// table-wide bound is 436 lists (330 for the mainnet table), ~44M record visits
+// table-wide bound is 850 lists (330 for the mainnet table), ~85M record visits
 // at the 100,000-MN ceiling, so this budget refuses such inputs. An honest base
 // plans only the work blocks its commitments and h/N name: tens of lists at
 // today's populations of a few thousand MNs, and even the worst case of every

@@ -2,6 +2,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <bls/scheme.h>
 #include <test/util/llmq_tests.h>
 #include <test/util/setup_common.h>
 
@@ -12,6 +13,9 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -347,6 +351,51 @@ BOOST_AUTO_TEST_CASE(dip0024_quorums_height_override)
         args.ForceSetArg("-dip0024quorumsheight", value);
         BOOST_CHECK_THROW(CreateChainParams(args, ChainType::REGTEST), std::runtime_error);
     }
+}
+
+BOOST_AUTO_TEST_CASE(bls24_types_have_the_specified_shapes)
+{
+    // dips#201, "Quorum types": number, size, threshold, rotation, DKG interval, active quorums
+    struct Shape {
+        LLMQType type;
+        int size;
+        int threshold;
+        bool rotation;
+        int interval;
+        int active;
+    };
+    const std::array<Shape, 12> shapes{{
+        {LLMQType::LLMQ_TEST_BLS24, 3, 2, false, 24, 2},
+        {LLMQType::LLMQ_TEST_DIP0024_BLS24, 4, 3, true, 24, 2},
+        {LLMQType::LLMQ_TEST_PLATFORM_BLS24, 3, 2, false, 24, 2},
+        {LLMQType::LLMQ_DEVNET_BLS24, 12, 6, false, 24, 4},
+        {LLMQType::LLMQ_DEVNET_DIP0024_BLS24, 8, 4, true, 48, 2},
+        {LLMQType::LLMQ_DEVNET_PLATFORM_BLS24, 12, 8, false, 24, 4},
+        {LLMQType::LLMQ_50_60_BLS24, 50, 30, false, 24, 24},
+        {LLMQType::LLMQ_60_75_BLS24, 60, 45, true, 288, 32},
+        {LLMQType::LLMQ_25_67_BLS24, 25, 17, false, 24, 24},
+        {LLMQType::LLMQ_100_67_BLS24, 100, 67, false, 48, 12},
+        {LLMQType::LLMQ_100_67_CL_BLS24, 100, 67, false, 288, 4},
+        {LLMQType::LLMQ_100_85_BLS24, 100, 85, false, 576, 4},
+    }};
+    for (const auto& shape : shapes) {
+        BOOST_TEST_CONTEXT("type " << static_cast<int>(shape.type))
+        {
+            const LLMQParams& params{GetLLMQParams(shape.type)};
+            BOOST_CHECK(CurveOf(shape.type) == Consensus::LLMQCurve::BLS24_509);
+            BOOST_CHECK_EQUAL(params.size, shape.size);
+            BOOST_CHECK_EQUAL(params.threshold, shape.threshold);
+            BOOST_CHECK_EQUAL(params.useRotation, shape.rotation);
+            BOOST_CHECK_EQUAL(params.dkgInterval, shape.interval);
+            BOOST_CHECK_EQUAL(params.signingActiveQuorumCount, shape.active);
+        }
+    }
+    const auto on_bls24{std::ranges::count_if(available_llmqs, [](const LLMQParams& params) {
+        return CurveOf(params.type) == Consensus::LLMQCurve::BLS24_509;
+    })};
+    BOOST_CHECK_EQUAL(on_bls24, static_cast<std::ptrdiff_t>(shapes.size()));
+    BOOST_CHECK(CurveOf(LLMQType::LLMQ_TEST) == Consensus::LLMQCurve::BLS12_381);
+    BOOST_CHECK(CurveOf(LLMQType::LLMQ_400_60) == Consensus::LLMQCurve::BLS12_381);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
