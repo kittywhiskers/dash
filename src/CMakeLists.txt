@@ -374,6 +374,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   llmq/commitment.cpp
   llmq/debug.cpp
   llmq/dkgkeys.cpp
+  llmq/dkgkeys_bls24.cpp
   llmq/dkgsession.cpp
   llmq/dkgsessionhandler.cpp
   llmq/dkgsessionmgr.cpp

@@ -94,10 +94,15 @@ void CheckWellFormedMessageIsAccepted(std::string_view msg_type, const Consensus
         for (auto& blob : blobs) {
             blob.resize(provider.ConsumeIntegralInRange<size_t>(0, 64));
         }
-        qc.vvec = std::make_shared<std::vector<CBLSPublicKey>>(threshold);
-        CBLSIESMultiRecipientObjects<CBLSSecretKey> objects;
-        objects.blobs = std::move(blobs);
-        qc.contributions = std::make_shared<llmq::EncryptedShares>(objects);
+        if (Consensus::CurveOf(params.type) == Consensus::LLMQCurve::BLS24_509) {
+            qc.vvec = std::make_shared<const std::vector<bls24::EncodedPublicKey>>(threshold);
+            qc.contributions = std::make_shared<llmq::EncryptedShares>(bls24::EncodedMultiEnvelope{{}, std::move(blobs)});
+        } else {
+            qc.vvec = std::make_shared<std::vector<CBLSPublicKey>>(threshold);
+            CBLSIESMultiRecipientObjects<CBLSSecretKey> objects;
+            objects.blobs = std::move(blobs);
+            qc.contributions = std::make_shared<llmq::EncryptedShares>(objects);
+        }
         CheckSerializedMessageIsAccepted(msg_type, qc, params);
     } else if (msg_type == NetMsgType::QCOMPLAINT) {
         llmq::CDKGComplaint qc;

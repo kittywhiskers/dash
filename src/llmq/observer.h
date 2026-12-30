@@ -31,6 +31,7 @@ namespace llmq {
 struct ObserverContext final : public QuorumRole, public CValidationInterface {
 private:
     const std::unique_ptr<CBLSWorker> m_bls_worker;
+    const Bls24WorkerThreads m_bls24_threads;
 
 public:
     ObserverContext() = delete;

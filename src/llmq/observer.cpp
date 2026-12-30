@@ -20,6 +20,7 @@ ObserverContext::ObserverContext(CDeterministicMNManager& dmnman, llmq::CQuorumM
                                  const CSporkManager& sporkman, const util::DbWrapperParams& db_params) :
     QuorumRole{qman},
     m_bls_worker{std::make_unique<CBLSWorker>()},
+    m_bls24_threads{chainman.GetConsensus(), static_cast<size_t>(DEFAULT_WORKER_COUNT)},
     dkgdbgman{std::make_unique<llmq::CDKGDebugManager>(dmnman, qsnapman, chainman)},
     qdkgsman{std::make_unique<llmq::CDKGSessionManager>(dmnman, qsnapman, chainman, sporkman, db_params)}
 {

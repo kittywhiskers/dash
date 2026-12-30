@@ -18,6 +18,9 @@
 #include <vector>
 
 class CBLSWorker;
+namespace Consensus {
+struct Params;
+} // namespace Consensus
 
 namespace llmq {
 //! What a member's shares are for. An envelope that authenticates it decrypts for no other quorum or sender
@@ -58,6 +61,10 @@ public:
             s >> m_value.emplace<0>();
         }
     }
+
+private:
+    [[nodiscard]] std::optional<QuorumSecKey> DecryptBls24(size_t index, const QuorumSecKey& key,
+                                                           const ShareContext& context) const;
 };
 
 //! The shares of a member's secret for all members of the quorum, in the order of the members
@@ -105,7 +112,10 @@ class DKGKeys
 {
 public:
     //! The worker has to outlive the object
-    static std::unique_ptr<DKGKeys> Make(Consensus::LLMQType, CBLSWorker& worker) { return MakeBls12(worker); }
+    static std::unique_ptr<DKGKeys> Make(Consensus::LLMQType type, CBLSWorker& worker)
+    {
+        return Consensus::CurveOf(type) == Consensus::LLMQCurve::BLS24_509 ? MakeBls24() : MakeBls12(worker);
+    }
     virtual ~DKGKeys() = default;
 
     [[nodiscard]] virtual QuorumSecKey MakeNewKey() const = 0;
@@ -133,10 +143,24 @@ public:
 
 private:
     static std::unique_ptr<DKGKeys> MakeBls12(CBLSWorker& worker);
+    static std::unique_ptr<DKGKeys> MakeBls24();
 };
 
 //! Indexes of the vectors that share a coefficient with another one. Missing vectors are skipped
 std::set<size_t> FindVvecsWithSharedCoefficients(Span<const QuorumVvec> vvecs);
+
+//! Threads for the work on BLS24-509 where the chain has such quorum types. A CBLSWorker has those for BLS12-381
+class Bls24WorkerThreads
+{
+private:
+    const bool m_started;
+
+public:
+    Bls24WorkerThreads(const Consensus::Params& consensus, size_t count);
+    ~Bls24WorkerThreads();
+    Bls24WorkerThreads(const Bls24WorkerThreads&) = delete;
+    Bls24WorkerThreads& operator=(const Bls24WorkerThreads&) = delete;
+};
 } // namespace llmq
 
 #endif // BITCOIN_LLMQ_DKGKEYS_H

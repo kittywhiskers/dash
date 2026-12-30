@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <bls/bls.h>
+#include <bls/bls24.h>
 #include <bls/bls_worker.h>
 #include <evo/dmnstate.h>
 #include <hash.h>
@@ -38,7 +39,7 @@ using Consensus::LLMQType;
 namespace {
 struct KeysSetup : public BasicTestingSetup {
     //! A quorum type on each curve
-    static constexpr std::array TYPES{LLMQType::LLMQ_TEST};
+    static constexpr std::array TYPES{LLMQType::LLMQ_TEST, LLMQType::LLMQ_TEST_BLS24};
 
     CBLSWorker worker;
 
@@ -57,6 +58,15 @@ struct KeysSetup : public BasicTestingSetup {
         return ret;
     }
 };
+
+//! The secret key that is the number 1 or, negated, the order less one: their public keys add up to infinity
+QuorumSecKey Bls24One(bool negated)
+{
+    const std::string one{std::string(102, '0') + "01"};
+    return bls24::SecretKeyFromBytes(ParseHex(negated ? "0100000ffff870ff91ce195db5b6f3ebd1e08c94c9e193b724ed58b907ff7c"
+                                                        "311a80d7cabc647746ae3ecb627c943998457fe000"
+                                                      : one));
+}
 
 template <typename T>
 DataStream Write(const T& obj, LLMQType type)
@@ -111,6 +121,13 @@ BOOST_AUTO_TEST_CASE(objects_are_written_in_the_size_of_their_type)
             BOOST_CHECK(!Read<QuorumSecKey>(Write(QuorumSecKey{}, type), type).IsValid());
         }
     }
+
+    // Bytes that are no object of BLS24-509 fail the read, but for a signature that is decoded later
+    const DataStream malformed{std::vector<uint8_t>(bls24::EncodedSignature::SerSize, 0xff)};
+    BOOST_CHECK_THROW(Read<QuorumSig>(malformed, LLMQType::LLMQ_TEST_BLS24), std::ios_base::failure);
+    BOOST_CHECK(!Read<QuorumLazySig>(malformed, LLMQType::LLMQ_TEST_BLS24).Get().IsValid());
+    const DataStream malformed_key{std::vector<uint8_t>(dashpay::pkc::kBls24SkLen, 0xff)};
+    BOOST_CHECK_THROW(Read<QuorumSecKey>(malformed_key, LLMQType::LLMQ_TEST_BLS24), std::ios_base::failure);
 }
 
 BOOST_AUTO_TEST_CASE(bls12_objects_are_written_as_their_own_classes_do)
@@ -141,18 +158,21 @@ BOOST_AUTO_TEST_CASE(bls12_objects_are_written_as_their_own_classes_do)
     BOOST_CHECK_EQUAL(HexStr(Write(*encrypted, type)), plain(encrypted->Bls12()));
 }
 
-BOOST_AUTO_TEST_CASE(signatures_verify_for_their_key_and_hash_only)
+BOOST_AUTO_TEST_CASE(signatures_verify_on_their_own_curve_only)
 {
     const uint256 hash{InsecureRand256()};
     for (const auto type : TYPES) {
-        const QuorumSecKey key{NewKey(type)}, other{NewKey(type)};
+        const auto other_type{type == TYPES[0] ? TYPES[1] : TYPES[0]};
+        const QuorumSecKey key{NewKey(type)}, other{NewKey(type)}, foreign{NewKey(other_type)};
         const QuorumSig sig{key.Sign(hash)};
+        BOOST_CHECK(sig.Curve() == Consensus::CurveOf(type));
         BOOST_CHECK(sig.VerifyInsecure(key.GetPublicKey(), hash));
         BOOST_CHECK(!sig.VerifyInsecure(key.GetPublicKey(), InsecureRand256()));
         BOOST_CHECK(!sig.VerifyInsecure(other.GetPublicKey(), hash));
+        BOOST_CHECK(!sig.VerifyInsecure(foreign.GetPublicKey(), hash));
         BOOST_CHECK(!sig.VerifyInsecure(QuorumPubKey{}, hash));
         BOOST_CHECK(!QuorumSig{}.VerifyInsecure(key.GetPublicKey(), hash));
-        BOOST_CHECK(key.GetPublicKey() != other.GetPublicKey());
+        BOOST_CHECK(key.GetPublicKey() != foreign.GetPublicKey());
     }
 }
 
@@ -182,8 +202,17 @@ BOOST_AUTO_TEST_CASE(members_signature_is_of_exactly_its_signers)
             auto one_unset{keys};
             one_unset.back() = {};
             BOOST_CHECK(!verifies(sig, one_unset, hash));
+            auto one_foreign{keys};
+            one_foreign.back() = NewKey(type == TYPES[0] ? TYPES[1] : TYPES[0]).GetPublicKey();
+            BOOST_CHECK(!verifies(sig, one_foreign, hash));
         }
     }
+
+    // Keys whose sum is the point at infinity verify nothing
+    const std::vector<QuorumPubKey> to_infinity{Bls24One(false).GetPublicKey(), Bls24One(true).GetPublicKey()};
+    BOOST_REQUIRE(to_infinity[0].IsValid() && to_infinity[1].IsValid());
+    const uint256 hash{InsecureRand256()};
+    BOOST_CHECK(!KeyScheme::Get(TYPES[1]).VerifyMembersSig(Bls24One(false).Sign(hash), to_infinity, hash, BLSScheme::Basic));
 }
 
 BOOST_AUTO_TEST_CASE(a_dkg_gives_shares_that_recover_the_quorum_signature)
@@ -249,11 +278,13 @@ BOOST_AUTO_TEST_CASE(a_dkg_gives_shares_that_recover_the_quorum_signature)
             const std::vector<uint256> repeated{members[0], members[0], members[1]};
             BOOST_CHECK(!scheme.Recover(Span{sig_shares}.first(THRESHOLD), repeated).IsValid());
 
-            // Vectors of another size or with a coefficient of another vector make no quorum
-            QuorumVvec shorter;
+            // Vectors of another size, with a coefficient of another vector or of the other curve make no quorum
+            QuorumVvec shorter, foreign;
             std::vector<QuorumSecKey> unused;
             BOOST_REQUIRE(dkg->GenerateContribution(THRESHOLD - 1, members, nullptr, shorter, unused));
-            for (const auto& wrong : {shorter, vvecs[0], QuorumVvec{}}) {
+            BOOST_REQUIRE(Dkg(type == TYPES[0] ? TYPES[1] : TYPES[0])
+                              ->GenerateContribution(THRESHOLD, members, nullptr, foreign, unused));
+            for (const auto& wrong : {shorter, vvecs[0], foreign, QuorumVvec{}}) {
                 BOOST_CHECK(!dkg->BuildQuorumVvec(InsecureRand256(), std::vector{vvecs[0], vvecs[1], wrong}));
             }
             BOOST_CHECK((FindVvecsWithSharedCoefficients(std::vector{vvecs[0], vvecs[1], QuorumVvec{}, vvecs[0]}) ==
@@ -269,11 +300,27 @@ BOOST_AUTO_TEST_CASE(a_dkg_gives_shares_that_recover_the_quorum_signature)
     }
 }
 
+BOOST_AUTO_TEST_CASE(a_member_can_have_no_public_key_share)
+{
+    // The polynomial x - 1, which is zero for the member whose hash is the number 1
+    const auto minus_one{Bls24One(true).GetPublicKey().Bls24()}, one{Bls24One(false).GetPublicKey().Bls24()};
+    const QuorumVvec vvec{std::make_shared<const std::vector<bls24::EncodedPublicKey>>(std::vector{minus_one, one})};
+    BOOST_REQUIRE(vvec.IsWellFormed());
+    uint256 first{}, second{};
+    first.data()[uint256::size() - 1] = 1;
+    second.data()[uint256::size() - 1] = 2;
+    BOOST_CHECK(!vvec.KeyShare(first).IsValid());
+    BOOST_CHECK(vvec.KeyShare(second) == Bls24One(false).GetPublicKey());
+    const uint256 hash{InsecureRand256()};
+    BOOST_CHECK(!Bls24One(false).Sign(hash).VerifyInsecure(vvec.KeyShare(first), hash));
+}
+
 BOOST_AUTO_TEST_CASE(shares_are_encrypted_to_their_member)
 {
     for (const auto type : TYPES) {
         BOOST_TEST_CONTEXT("type " << static_cast<int>(type))
         {
+            const bool is_bls24{type == LLMQType::LLMQ_TEST_BLS24};
             const std::vector<QuorumSecKey> operators{NewKey(type), NewKey(type), NewKey(type)};
             const std::vector<QuorumSecKey> shares{NewKey(type), NewKey(type), NewKey(type)};
             std::vector<QuorumPubKey> recipients;
@@ -284,7 +331,8 @@ BOOST_AUTO_TEST_CASE(shares_are_encrypted_to_their_member)
             const auto encrypted{Dkg(type)->Encrypt(recipients, shares, context)};
             BOOST_REQUIRE(encrypted);
             const DataStream bytes{Write(*encrypted, type)};
-            constexpr size_t ciphertext{32}; // two blocks
+            // 32 bytes in two blocks on BLS12-381, 52 bytes and a tag on BLS24-509, each after its size
+            const size_t ciphertext{is_bls24 ? size_t{52 + 16} : size_t{32}};
             BOOST_CHECK_EQUAL(bytes.size(), KeyScheme::Get(type).GetSizes().envelope_header + 1 + 3 * (1 + ciphertext));
             const auto read{Read<EncryptedShares>(bytes, type)};
             BOOST_REQUIRE_EQUAL(read.size(), shares.size());
@@ -299,6 +347,16 @@ BOOST_AUTO_TEST_CASE(shares_are_encrypted_to_their_member)
                 };
                 BOOST_CHECK(!is_share(share.Decrypt(i + 1, operators[i], context)));
                 BOOST_CHECK(!is_share(share.Decrypt(i, operators[(i + 1) % 3], context)));
+                BOOST_CHECK(!is_share(share.Decrypt(i, NewKey(type == TYPES[0] ? TYPES[1] : TYPES[0]), context)));
+                if (!is_bls24) continue;
+                // Only the envelope of BLS24-509 is bound to where it was sent
+                BOOST_CHECK(!share.Decrypt(i, operators[i],
+                                           {LLMQType::LLMQ_TEST_DIP0024_BLS24, context.quorum_hash, context.sender}));
+                BOOST_CHECK(!share.Decrypt(i, operators[i], {type, InsecureRand256(), context.sender}));
+                BOOST_CHECK(!share.Decrypt(i, operators[i], {type, context.quorum_hash, InsecureRand256()}));
+                auto tampered{Write(share, type)};
+                tampered[tampered.size() - 1] ^= std::byte{1};
+                BOOST_CHECK(!Read<EncryptedShare>(tampered, type).Decrypt(i, operators[i], context));
             }
 
             auto one_unset{recipients};
@@ -311,23 +369,43 @@ BOOST_AUTO_TEST_CASE(shares_are_encrypted_to_their_member)
 BOOST_AUTO_TEST_CASE(batches_judge_each_signature_apart)
 {
     const uint256 hash{InsecureRand256()};
-    const QuorumSecKey key{NewKey(TYPES[0])};
+    const QuorumSecKey sk12{NewKey(TYPES[0])}, sk24{NewKey(TYPES[1])};
     SigBatchVerifier<int, uint256> verifier{/*per_message_fallback=*/true};
-    verifier.PushMessage(1, uint256::ONE, hash, key.Sign(hash), key.GetPublicKey());
-    verifier.PushMessage(1, uint256{2}, hash, key.Sign(InsecureRand256()), key.GetPublicKey());
-    verifier.PushMessage(2, uint256{3}, hash, key.Sign(hash), key.GetPublicKey());
+    // Source 1 has a valid signature of BLS12-381 and an invalid one of BLS24-509; source 2 a valid one of each
+    verifier.PushMessage(1, uint256::ONE, hash, sk12.Sign(hash), sk12.GetPublicKey());
+    verifier.PushMessage(1, uint256{2}, hash, sk24.Sign(InsecureRand256()), sk24.GetPublicKey());
+    verifier.PushMessage(2, uint256{3}, hash, sk12.Sign(hash), sk12.GetPublicKey());
+    verifier.PushMessage(2, uint256{4}, hash, sk24.Sign(hash), sk24.GetPublicKey());
+    verifier.PushMessage(3, uint256{5}, hash, sk12.Sign(InsecureRand256()), sk12.GetPublicKey());
     verifier.Verify();
-    BOOST_CHECK((verifier.badSources == std::set<int>{1}));
-    BOOST_CHECK((verifier.badMessages == std::set<uint256>{uint256{2}}));
+    BOOST_CHECK((verifier.badSources == std::set<int>{1, 3}));
+    BOOST_CHECK((verifier.badMessages == std::set<uint256>{uint256{2}, uint256{5}}));
+
+    // Two valid signatures that add up to infinity, with others around them
+    const std::vector<QuorumSecKey> keys{Bls24One(false), Bls24One(true), sk24};
+    std::vector<QuorumSig> sigs;
+    std::vector<QuorumPubKey> pubkeys;
+    std::vector<uint256> hashes(keys.size(), hash);
+    for (const auto& key : keys) {
+        sigs.push_back(key.Sign(hash));
+        pubkeys.push_back(key.GetPublicKey());
+    }
+    BOOST_CHECK(AllOf(VerifyEachBls24(sigs, pubkeys, hashes)));
+    // Two wrong ones whose errors cancel out are both found
+    std::swap(sigs[0], sigs[1]);
+    BOOST_CHECK((VerifyEachBls24(sigs, pubkeys, hashes) == std::vector<bool>{false, false, true}));
 }
 
-BOOST_AUTO_TEST_CASE(operator_key_is_the_registered_one)
+BOOST_AUTO_TEST_CASE(operator_key_is_the_one_registered_for_the_curve)
 {
-    const QuorumPubKey key{NewKey(TYPES[0]).GetPublicKey()};
+    const QuorumPubKey key12{NewKey(TYPES[0]).GetPublicKey()}, key24{NewKey(TYPES[1]).GetPublicKey()};
     CDeterministicMNState state;
-    BOOST_CHECK(!KeyScheme::Get(TYPES[0]).OperatorKey(state).IsValid());
-    state.pubKeyOperator.Set(key.Bls12());
-    BOOST_CHECK(KeyScheme::Get(TYPES[0]).OperatorKey(state) == key);
+    state.pubKeyOperator.Set(key12.Bls12());
+    BOOST_CHECK(KeyScheme::Get(TYPES[0]).OperatorKey(state) == key12);
+    BOOST_CHECK(!KeyScheme::Get(TYPES[1]).OperatorKey(state).IsValid());
+    state.pubKeyOperatorBls24 = key24.Bls24();
+    BOOST_CHECK(KeyScheme::Get(TYPES[0]).OperatorKey(state) == key12);
+    BOOST_CHECK(KeyScheme::Get(TYPES[1]).OperatorKey(state) == key24);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -108,6 +108,7 @@ public:
      * and are accessible in their own right
      */
     const std::unique_ptr<CBLSWorker> bls_worker;
+    const llmq::Bls24WorkerThreads m_bls24_threads;
     const std::unique_ptr<CActiveMasternodeManager> nodeman;
     const std::unique_ptr<llmq::CDKGDebugManager> dkgdbgman;
     const std::unique_ptr<llmq::CDKGSessionManager> qdkgsman;

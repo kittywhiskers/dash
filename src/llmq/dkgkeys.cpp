@@ -141,8 +141,9 @@ public:
 
 std::unique_ptr<DKGKeys> DKGKeys::MakeBls12(CBLSWorker& worker) { return std::make_unique<Bls12DKGKeys>(worker); }
 
-std::optional<QuorumSecKey> EncryptedShare::Decrypt(size_t index, const QuorumSecKey& key, const ShareContext&) const
+std::optional<QuorumSecKey> EncryptedShare::Decrypt(size_t index, const QuorumSecKey& key, const ShareContext& context) const
 {
+    if (Curve() == Consensus::LLMQCurve::BLS24_509) return DecryptBls24(index, key, context);
     CBLSSecretKey share;
     if (!key.Bls12().IsValid() || !Bls12().Decrypt(index, key.Bls12(), share)) return std::nullopt;
     return share;
@@ -160,6 +161,7 @@ std::set<size_t> FindVvecsWithSharedCoefficients(Span<const QuorumVvec> vvecs)
     }};
     for (size_t i{0}; i < vvecs.size(); ++i) {
         if (vvecs[i].Bls12()) add(i, *vvecs[i].Bls12());
+        if (vvecs[i].Bls24()) add(i, *vvecs[i].Bls24());
     }
     return ret;
 }
