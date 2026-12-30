@@ -510,13 +510,13 @@ check_cxx_source_compiles_with_flags("
   #include <dashpay/pkc/bls24.hpp>
   int main()
   {
-    return dashpay::pkc::Bls24SecretKey::generate().has_value() ? 0 : 1;
+    return dashpay::pkc::Bls24Context::init().has_value() ? 0 : 1;
   }
   " HAVE_WORKING_DASHPKC
   LINK_LIBRARIES PkgConfig::dashpkc
 )
 if(NOT HAVE_WORKING_DASHPKC)
-  message(FATAL_ERROR "A program using dash-pkc does not link. See CMakeFiles/CMakeConfigureLog.yaml.")
+  message(FATAL_ERROR "A program using the stateful layer of dash-pkc does not link. See CMakeFiles/CMakeConfigureLog.yaml.")
 endif()
 
 include(cmake/introspection.cmake)

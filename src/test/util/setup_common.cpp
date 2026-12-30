@@ -30,6 +30,7 @@
 #include <init.h>
 #include <init/common.h>
 #include <interfaces/chain.h>
+#include <kernel/checks.h>
 #include <kernel/mempool_entry.h>
 #include <logging.h>
 #include <net.h>
@@ -248,6 +249,8 @@ BasicTestingSetup::BasicTestingSetup(const ChainType chainType, const std::vecto
     LogInstance().StartLogging();
     m_node.kernel = std::make_unique<kernel::Context>();
     m_node.ecc_context = std::make_unique<ECC_Context>();
+    static const auto sanity_error{kernel::SanityChecks(*m_node.kernel)};
+    if (sanity_error) throw std::runtime_error{sanity_error->original};
     SetupEnvironment();
 
     ValidationCacheSizes validation_cache_sizes{};

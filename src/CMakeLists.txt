@@ -475,6 +475,7 @@ target_link_libraries(bitcoin_node
     bitcoin_util
     $<TARGET_NAME_IF_EXISTS:bitcoin_zmq>
     blst
+    PkgConfig::dashpkc
     leveldb
     minisketch
     univalue

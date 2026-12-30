@@ -139,6 +139,7 @@ target_link_libraries(bitcoinkernel
     Boost::headers
     blst
     bls24
+    PkgConfig::dashpkc
     leveldb
     mldsa65
     secp256k1
@@ -176,9 +177,9 @@ endforeach()
 string(STRIP "${LIBS_PRIVATE}" LIBS_PRIVATE)
 
 # REQUIRES_PRIVATE is substituted in the pkg-config file.
-set(REQUIRES_PRIVATE "")
+set(REQUIRES_PRIVATE "dash-pkc++")
 if(WITH_ZSTD)
-  set(REQUIRES_PRIVATE "libzstd")
+  string(APPEND REQUIRES_PRIVATE " libzstd")
 endif()
 
 configure_file(${PROJECT_SOURCE_DIR}/libbitcoinkernel.pc.in ${PROJECT_BINARY_DIR}/libbitcoinkernel.pc @ONLY)
