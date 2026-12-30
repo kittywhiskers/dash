@@ -31,7 +31,6 @@ add_executable(test_bitcoin
   bloom_tests.cpp
   bls_reference_tests.cpp
   bls_tests.cpp
-  bls24_tests.cpp
   bls_bls24_tests.cpp
   bswap_tests.cpp
   cachemap_tests.cpp
@@ -214,7 +213,6 @@ target_link_libraries(test_bitcoin
   test_util
   bitcoin_cli
   bitcoin_node
-  bls24
   blst
   PkgConfig::dashpkc
   leveldb

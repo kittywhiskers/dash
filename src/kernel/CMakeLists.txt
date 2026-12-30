@@ -137,7 +137,6 @@ target_link_libraries(bitcoinkernel
     $<TARGET_NAME_IF_EXISTS:PkgConfig::libzstd>
     Boost::headers
     blst
-    bls24
     PkgConfig::dashpkc
     leveldb
     mldsa65
