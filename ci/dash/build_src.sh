@@ -50,8 +50,8 @@ if [ "${RUN_STDLIB_PATH_CHECK}" = "true" ]; then
   cmake --build "${BUILD_DIR}" --target check-stdlib-paths
 fi
 
-if [ "${RUN_CHECK_NO_RUST}" = "true" ]; then
-  ( cd "${BUILD_DIR}" && "${BASE_ROOT_DIR}/contrib/devtools/check-no-rust.py" src/dashd src/dash-cli src/dash-tx src/dash-util src/dash-wallet src/bench/bench_dash src/test/fuzz/fuzz )
+if [ "${RUN_CHECK_NO_PLATFORM_SDK}" = "true" ]; then
+  ( cd "${BUILD_DIR}" && "${BASE_ROOT_DIR}/contrib/devtools/check-no-platform-sdk.py" src/dashd src/dash-cli src/dash-tx src/dash-util src/dash-wallet src/bench/bench_dash src/test/fuzz/fuzz )
 fi
 
 if [ -n "$USE_VALGRIND" ]; then

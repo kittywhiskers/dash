@@ -26,4 +26,4 @@ export BITCOIN_CONFIG="\
  -DAPPEND_LDFLAGS='-static-libstdc++' \
 "
 export RUN_STDLIB_PATH_CHECK=true
-export RUN_CHECK_NO_RUST="true"
+export RUN_CHECK_NO_PLATFORM_SDK="true"

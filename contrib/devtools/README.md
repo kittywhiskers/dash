@@ -250,10 +250,10 @@ uploaded to the depends sources mirror.
 
     contrib/devtools/platform-bundle.sh <platform-commit>
 
-check-no-rust.py
-================
+check-no-platform-sdk.py
+========================
 
-Fails if any of the given executables contain Rust code. Run by the
+Fails if any of the given executables contain the Dash Platform SDK. Run by the
 `linux64` CI job, which builds against depends with `PLATFORM_GUI=1`, on
 `dashd`, the command-line tools, `bench_dash` and the fuzz binary, which must
 never link `dash-sdk-cxx`.
