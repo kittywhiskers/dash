@@ -140,14 +140,15 @@ uint256 ActiveContext::GetProTxHash() const
     return nodeman->GetProTxHash();
 }
 
-bool ActiveContext::SetQuorumSecretKeyShare(llmq::CQuorum& quorum, Span<CBLSSecretKey> skContributions) const
+bool ActiveContext::SetQuorumSecretKeyShare(llmq::CQuorum& quorum, Span<const llmq::QuorumSecKey> skContributions) const
 {
-    return quorum.SetSecretKeyShare(bls_worker->AggregateSecretKeys(skContributions), nodeman->GetProTxHash());
+    const auto keys{llmq::DKGKeys::Make(quorum.params.type, *bls_worker)};
+    return quorum.SetSecretKeyShare(keys->AggregateShares(quorum.qc->quorumHash, skContributions), nodeman->GetProTxHash());
 }
 
-BLSVerificationVectorPtr ActiveContext::BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> vvecs) const
+llmq::QuorumVvec ActiveContext::BuildQuorumVvec(const llmq::CQuorum& quorum, Span<const llmq::QuorumVvec> vvecs) const
 {
-    return bls_worker->BuildQuorumVerificationVector(vvecs);
+    return llmq::DKGKeys::Make(quorum.params.type, *bls_worker)->BuildQuorumVvec(quorum.qc->quorumHash, vvecs);
 }
 
 void ActiveContext::QueueQuorumForWarming(llmq::CQuorumCPtr pQuorum) const

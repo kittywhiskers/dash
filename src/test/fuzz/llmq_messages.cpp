@@ -93,12 +93,14 @@ std::vector<unsigned char> BuildTypedDKGPayload(std::string_view msg_type, Fuzze
         msg.quorumHash = quorum_hash;
         msg.proTxHash = pro_tx_hash;
         const size_t n = fuzzed_data_provider.ConsumeIntegralInRange<size_t>(0, 4);
-        msg.vvec = std::make_shared<std::vector<CBLSPublicKey>>();
+        auto vvec = std::make_shared<std::vector<CBLSPublicKey>>();
         for (size_t i = 0; i < n; ++i) {
-            msg.vvec->push_back(MakeDeterministicBLSSecretKey(i + 1).GetPublicKey());
+            vvec->push_back(MakeDeterministicBLSSecretKey(i + 1).GetPublicKey());
         }
-        msg.contributions = std::make_shared<CBLSIESMultiRecipientObjects<CBLSSecretKey>>();
-        msg.contributions->InitEncrypt(n);
+        msg.vvec = vvec;
+        CBLSIESMultiRecipientObjects<CBLSSecretKey> objects;
+        objects.InitEncrypt(n);
+        msg.contributions = std::make_shared<llmq::EncryptedShares>(objects);
         ds << msg;
     } else if (msg_type == NetMsgType::QCOMPLAINT) {
         llmq::CDKGComplaint msg;

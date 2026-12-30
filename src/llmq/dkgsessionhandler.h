@@ -22,21 +22,12 @@ namespace Consensus {
 struct LLMQParams;
 } // namespace Consensus
 
-struct BLS12_381;
 namespace llmq
 {
-template <typename Curve>
-class DKGContribution;
-template <typename Curve>
-class DKGComplaint;
-template <typename Curve>
-class DKGJustification;
-template <typename Curve>
-class DKGPrematureCommitment;
-using CDKGContribution = DKGContribution<BLS12_381>;
-using CDKGComplaint = DKGComplaint<BLS12_381>;
-using CDKGJustification = DKGJustification<BLS12_381>;
-using CDKGPrematureCommitment = DKGPrematureCommitment<BLS12_381>;
+class CDKGContribution;
+class CDKGComplaint;
+class CDKGJustification;
+class CDKGPrematureCommitment;
 
 enum class QuorumPhase {
     Initialized = 1,

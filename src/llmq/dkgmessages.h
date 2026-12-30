@@ -7,10 +7,9 @@
 
 #include <llmq/commitment.h>
 
-#include <bls/bls.h>
-#include <bls/bls_ies.h>
-#include <bls/scheme.h>
 #include <hash.h>
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
 #include <llmq/params.h>
 #include <serialize.h>
 #include <uint256.h>
@@ -24,17 +23,15 @@
 #include <vector>
 
 namespace llmq {
-//! The DKG messages of the quorums of a curve (such as BLS12_381), whose keys and signatures they carry
-template <typename Curve>
-class DKGContribution
+class CDKGContribution
 {
 public:
     Consensus::LLMQType llmqType{Consensus::LLMQType::LLMQ_NONE};
     uint256 quorumHash;
     uint256 proTxHash;
-    typename Curve::VerificationVectorPtr vvec;
-    std::shared_ptr<CBLSIESMultiRecipientObjects<typename Curve::SecretKey>> contributions;
-    typename Curve::Signature sig;
+    QuorumVvec vvec;
+    std::shared_ptr<EncryptedShares> contributions;
+    QuorumSig sig;
 
 public:
     template <typename Stream>
@@ -43,45 +40,36 @@ public:
         s << std23::to_underlying(llmqType);
         s << quorumHash;
         s << proTxHash;
-        s << *vvec;
-        s << *contributions;
+        s << AsType(vvec, llmqType);
+        s << AsType(*contributions, llmqType);
     }
     template <typename Stream>
     inline void Serialize(Stream& s) const
     {
         SerializeWithoutSig(s);
-        s << sig;
+        s << AsType(sig, llmqType);
     }
     template <typename Stream>
     inline void Unserialize(Stream& s)
     {
-        std::vector<typename Curve::PublicKey> tmp1;
-        CBLSIESMultiRecipientObjects<typename Curve::SecretKey> tmp2;
-
         s >> llmqType;
         s >> quorumHash;
         s >> proTxHash;
-        for (uint64_t i = 0, size = ReadCompactSize(s); i < size; i++) {
-            s >> tmp1.emplace_back();
-        }
-        s >> tmp2;
-        s >> sig;
-
-        vvec = std::make_shared<std::vector<typename Curve::PublicKey>>(std::move(tmp1));
-        contributions = std::make_shared<CBLSIESMultiRecipientObjects<typename Curve::SecretKey>>(std::move(tmp2));
+        auto shares{std::make_shared<EncryptedShares>()};
+        s >> AsType(vvec, llmqType) >> AsType(*shares, llmqType) >> AsType(sig, llmqType);
+        contributions = std::move(shares);
     }
 
     [[nodiscard]] uint256 GetSignHash() const
     {
         HashWriter hw{};
         SerializeWithoutSig(hw);
-        hw << typename Curve::Signature();
+        hw << AsType(QuorumSig{}, llmqType);
         return hw.GetHash();
     }
 };
 
-template <typename Curve>
-class DKGComplaint
+class CDKGComplaint
 {
 public:
     Consensus::LLMQType llmqType{Consensus::LLMQType::LLMQ_NONE};
@@ -89,36 +77,35 @@ public:
     uint256 proTxHash;
     std::vector<bool> badMembers;
     std::vector<bool> complainForMembers;
-    typename Curve::Signature sig;
+    QuorumSig sig;
 
 public:
-    DKGComplaint() = default;
-    explicit DKGComplaint(const Consensus::LLMQParams& params) :
-        badMembers(static_cast<size_t>(params.size)),
-        complainForMembers(static_cast<size_t>(params.size)) {};
+    CDKGComplaint() = default;
+    explicit CDKGComplaint(const Consensus::LLMQParams& params) :
+            badMembers(static_cast<size_t>(params.size)), complainForMembers(static_cast<size_t>(params.size)) {};
 
-    SERIALIZE_METHODS(DKGComplaint, obj)
+    SERIALIZE_METHODS(CDKGComplaint, obj)
     {
         READWRITE(
                 obj.llmqType,
                 obj.quorumHash,
                 obj.proTxHash,
                 DYNBITSET(obj.badMembers),
-                DYNBITSET(obj.complainForMembers),
-                obj.sig
+                DYNBITSET(obj.complainForMembers)
                 );
+        // In a statement of its own, as the type has to be read before
+        READWRITE(AsType(obj.sig, obj.llmqType));
     }
 
     [[nodiscard]] uint256 GetSignHash() const
     {
-        DKGComplaint tmp(*this);
-        tmp.sig = typename Curve::Signature();
+        CDKGComplaint tmp(*this);
+        tmp.sig = QuorumSig();
         return ::SerializeHash(tmp);
     }
 };
 
-template <typename Curve>
-class DKGJustification
+class CDKGJustification
 {
 public:
     Consensus::LLMQType llmqType{Consensus::LLMQType::LLMQ_NONE};
@@ -126,25 +113,39 @@ public:
     uint256 proTxHash;
     struct Contribution {
         uint32_t index{0};
-        typename Curve::SecretKey key;
-        SERIALIZE_METHODS(Contribution, obj)
-        {
-            READWRITE(obj.index, obj.key);
-        }
+        QuorumSecKey key;
     };
     std::vector<Contribution> contributions;
-    typename Curve::Signature sig;
+    QuorumSig sig;
 
 public:
-    SERIALIZE_METHODS(DKGJustification, obj)
+    template <typename Stream>
+    inline void Serialize(Stream& s) const
     {
-        READWRITE(obj.llmqType, obj.quorumHash, obj.proTxHash, obj.contributions, obj.sig);
+        s << llmqType << quorumHash << proTxHash;
+        WriteCompactSize(s, contributions.size());
+        for (const Contribution& contribution : contributions) {
+            s << contribution.index << AsType(contribution.key, llmqType);
+        }
+        s << AsType(sig, llmqType);
+    }
+    template <typename Stream>
+    inline void Unserialize(Stream& s)
+    {
+        s >> llmqType >> quorumHash >> proTxHash;
+        contributions.clear();
+        // Every entry is read from the stream, so that a count beyond what follows fails the read
+        for (uint64_t i = 0, size = ReadCompactSize(s); i < size; i++) {
+            Contribution& contribution{contributions.emplace_back()};
+            s >> contribution.index >> AsType(contribution.key, llmqType);
+        }
+        s >> AsType(sig, llmqType);
     }
 
     [[nodiscard]] uint256 GetSignHash() const
     {
-        DKGJustification tmp(*this);
-        tmp.sig = typename Curve::Signature();
+        CDKGJustification tmp(*this);
+        tmp.sig = QuorumSig();
         return ::SerializeHash(tmp);
     }
 };
@@ -153,8 +154,7 @@ public:
 // then each node aggregate all received premature commitments
 // into a single CFinalCommitment, which is only valid if
 // enough (>=minSize) premature commitments were aggregated
-template <typename Curve>
-class DKGPrematureCommitment
+class CDKGPrematureCommitment
 {
 public:
     Consensus::LLMQType llmqType{Consensus::LLMQType::LLMQ_NONE};
@@ -162,16 +162,16 @@ public:
     uint256 proTxHash;
     std::vector<bool> validMembers;
 
-    typename Curve::PublicKey quorumPublicKey;
+    QuorumPubKey quorumPublicKey;
     uint256 quorumVvecHash;
 
-    typename Curve::Signature quorumSig; // threshold sig share of quorumHash+validMembers+pubKeyHash+vvecHash
-    typename Curve::Signature sig;       // single member sig of quorumHash+validMembers+pubKeyHash+vvecHash
+    QuorumSig quorumSig; // threshold sig share of quorumHash+validMembers+pubKeyHash+vvecHash
+    QuorumSig sig; // single member sig of quorumHash+validMembers+pubKeyHash+vvecHash
 
 public:
-    DKGPrematureCommitment() = default;
-    explicit DKGPrematureCommitment(const Consensus::LLMQParams& params) :
-        validMembers(static_cast<size_t>(params.size)) {};
+    CDKGPrematureCommitment() = default;
+    explicit CDKGPrematureCommitment(const Consensus::LLMQParams& params) :
+            validMembers(static_cast<size_t>(params.size)) {};
 
     [[nodiscard]] int CountValidMembers() const
     {
@@ -179,30 +179,28 @@ public:
     }
 
 public:
-    SERIALIZE_METHODS(DKGPrematureCommitment, obj)
+    SERIALIZE_METHODS(CDKGPrematureCommitment, obj)
     {
         READWRITE(
                 obj.llmqType,
                 obj.quorumHash,
                 obj.proTxHash,
-                DYNBITSET(obj.validMembers),
-                obj.quorumPublicKey,
+                DYNBITSET(obj.validMembers)
+                );
+        // In a statement of its own, as the type has to be read before
+        READWRITE(
+                AsType(obj.quorumPublicKey, obj.llmqType),
                 obj.quorumVvecHash,
-                obj.quorumSig,
-                obj.sig
+                AsType(obj.quorumSig, obj.llmqType),
+                AsType(obj.sig, obj.llmqType)
                 );
     }
 
     [[nodiscard]] uint256 GetSignHash() const
     {
-        return BuildCommitmentHash(llmqType, quorumHash, validMembers, quorumPublicKey, quorumVvecHash, BLSScheme::Basic);
+        return BuildCommitmentHash(llmqType, quorumHash, validMembers, quorumPublicKey, quorumVvecHash);
     }
 };
-
-using CDKGContribution = DKGContribution<BLS12_381>;
-using CDKGComplaint = DKGComplaint<BLS12_381>;
-using CDKGJustification = DKGJustification<BLS12_381>;
-using CDKGPrematureCommitment = DKGPrematureCommitment<BLS12_381>;
 } // namespace llmq
 
 #endif // BITCOIN_LLMQ_DKGMESSAGES_H

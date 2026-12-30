@@ -8,9 +8,10 @@
 #include <llmq/dkgmessages.h>
 
 #include <batchedlogger.h>
-#include <bls/bls.h>
-#include <bls/bls_worker.h>
 #include <evo/types.h>
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
+#include <llmq/scheme.h>
 #include <llmq/params.h>
 #include <protocol.h>
 
@@ -27,17 +28,14 @@
 #include <stdint.h>
 #include <vector>
 
-template <typename Object>
-class CBLSIESMultiRecipientObjects;
-
+class CBLSWorker;
 class CConnman;
 class CDeterministicMNManager;
 class ChainstateManager;
 class CBlockIndex;
 namespace llmq {
 class CDKGDebugManager;
-template <typename Curve>
-class DKGSession;
+class CDKGSession;
 class CDKGSessionManager;
 class CFinalCommitment;
 class CQuorumSnapshotManager;
@@ -47,11 +45,12 @@ namespace llmq {
 class CDKGMember
 {
 public:
-    CDKGMember(const CDeterministicMNCPtr& _dmn, size_t _idx);
+    CDKGMember(const CDeterministicMNCPtr& _dmn, size_t _idx, Consensus::LLMQType type);
 
     CDeterministicMNCPtr dmn;
     size_t idx;
-    CBLSId id;
+    //! The key the member signs its messages with and receives its shares under
+    QuorumPubKey operatorKey;
 
     Uint256HashSet contributions;
     Uint256HashSet complaints;
@@ -100,8 +99,7 @@ public:
 class CDKGLogger : public CBatchedLogger
 {
 public:
-    template <typename Curve>
-    CDKGLogger(const DKGSession<Curve>& _quorumDkg, std::string_view _func, int source_line);
+    CDKGLogger(const CDKGSession& _quorumDkg, std::string_view _func, int source_line);
 };
 
 /**
@@ -118,20 +116,9 @@ public:
  * The contributions stored by CDKGSessionManager are then later loaded by the quorum instances and used for signing
  * sessions, but only if the local node is a member of the quorum.
  */
-template <typename Curve>
-class DKGSession
+class CDKGSession
 {
     friend class CDKGLogger;
-
-public:
-    using SecretKey = typename Curve::SecretKey;
-    using PublicKey = typename Curve::PublicKey;
-    using Signature = typename Curve::Signature;
-    using VerificationVectorPtr = typename Curve::VerificationVectorPtr;
-    using Contribution = DKGContribution<Curve>;
-    using Complaint = DKGComplaint<Curve>;
-    using Justification = DKGJustification<Curve>;
-    using PrematureCommitment = DKGPrematureCommitment<Curve>;
 
 protected:
     enum class MsgPhase : uint8_t {
@@ -148,8 +135,8 @@ protected:
     };
 
 protected:
-    BLSCurveWorker<Curve> blsWorker;
-    BLSWorkerCache<Curve> cache;
+    const KeyScheme& m_scheme;
+    const std::unique_ptr<DKGKeys> m_keys;
     CDeterministicMNManager& m_dmnman;
     CDKGDebugManager& dkgDebugManager;
     CDKGSessionManager& dkgManager;
@@ -163,18 +150,16 @@ protected:
     std::vector<std::unique_ptr<CDKGMember>> members;
     std::map<uint256, size_t> membersMap;
     Uint256HashSet relayMembers;
-    VerificationVectorPtr vvecContribution;
-    std::vector<SecretKey> m_sk_contributions;
+    QuorumVvec vvecContribution;
+    std::vector<QuorumSecKey> m_sk_contributions;
 
-    std::vector<CBLSId> memberIds;
-    std::vector<VerificationVectorPtr> receivedVvecs;
+    std::vector<QuorumVvec> receivedVvecs;
     // these are not necessarily verified yet. Only trust in what was written to the DB
-    std::vector<SecretKey> receivedSkContributions;
+    std::vector<QuorumSecKey> receivedSkContributions;
     /// Contains the received unverified/encrypted DKG contributions
-    std::vector<std::shared_ptr<CBLSIESMultiRecipientObjects<SecretKey>>> vecEncryptedContributions;
+    std::vector<std::shared_ptr<EncryptedShares>> vecEncryptedContributions;
 
     uint256 myProTxHash;
-    CBLSId myId;
     std::optional<size_t> myIdx;
 
     // all indexed by msg hash
@@ -182,10 +167,10 @@ protected:
     // conflicting messages as otherwise an attacker might be able to broadcast conflicting (valid+invalid) messages
     // and thus split the quorum. Such members are later removed from the quorum.
     mutable Mutex invCs;
-    std::map<uint256, Contribution> contributions GUARDED_BY(invCs);
-    std::map<uint256, Complaint> complaints GUARDED_BY(invCs);
-    std::map<uint256, Justification> justifications GUARDED_BY(invCs);
-    std::map<uint256, PrematureCommitment> prematureCommitments GUARDED_BY(invCs);
+    std::map<uint256, CDKGContribution> contributions GUARDED_BY(invCs);
+    std::map<uint256, CDKGComplaint> complaints GUARDED_BY(invCs);
+    std::map<uint256, CDKGJustification> justifications GUARDED_BY(invCs);
+    std::map<uint256, CDKGPrematureCommitment> prematureCommitments GUARDED_BY(invCs);
 
     mutable Mutex cs_pending;
     std::vector<size_t> pendingContributionVerifications GUARDED_BY(cs_pending);
@@ -194,11 +179,11 @@ protected:
     Uint256HashSet validCommitments GUARDED_BY(invCs);
 
 public:
-    DKGSession(CBLSWorker& _blsWorker, CDeterministicMNManager& dmnman, CDKGDebugManager& _dkgDebugManager,
-               CDKGSessionManager& _dkgManager, CQuorumSnapshotManager& qsnapman, const ChainstateManager& chainman,
-               const CBlockIndex* pQuorumBaseBlockIndex, const Consensus::LLMQParams& _params,
-               const uint256& _myProTxHash, int _quorumIndex);
-    virtual ~DKGSession();
+    CDKGSession(CBLSWorker& _blsWorker, CDeterministicMNManager& dmnman, CDKGDebugManager& _dkgDebugManager,
+                CDKGSessionManager& _dkgManager, CQuorumSnapshotManager& qsnapman, const ChainstateManager& chainman,
+                const CBlockIndex* pQuorumBaseBlockIndex, const Consensus::LLMQParams& _params,
+                const uint256& _myProTxHash, int _quorumIndex);
+    virtual ~CDKGSession();
 
     //! A session without enough members must not be used
     bool HasEnoughMembers() const { return members.size() >= static_cast<size_t>(params.minSize); }
@@ -217,33 +202,39 @@ public:
      */
 
     // Phase 1: contribution
-    virtual std::optional<Contribution> Contribute() { return std::nullopt; }
-    virtual std::optional<Contribution> SendContributions() { return std::nullopt; }
-    bool PreVerifyMessage(const Contribution& qc, bool& retBan) const;
-    std::optional<CInv> ReceiveMessage(const Contribution& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs, !cs_pending);
+    virtual std::optional<CDKGContribution> Contribute() { return std::nullopt; }
+    virtual std::optional<CDKGContribution> SendContributions() { return std::nullopt; }
+    bool PreVerifyMessage(const CDKGContribution& qc, bool& retBan) const;
+    std::optional<CInv> ReceiveMessage(const CDKGContribution& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs, !cs_pending);
     virtual void VerifyPendingContributions() EXCLUSIVE_LOCKS_REQUIRED(cs_pending) {}
 
     // Phase 2: complaint
-    virtual std::optional<Complaint> VerifyAndComplain(CConnman& connman) EXCLUSIVE_LOCKS_REQUIRED(!cs_pending)
+    virtual std::optional<CDKGComplaint> VerifyAndComplain(CConnman& connman) EXCLUSIVE_LOCKS_REQUIRED(!cs_pending)
     {
         return std::nullopt;
     }
     virtual void VerifyConnectionAndMinProtoVersions(CConnman& connman) const {}
-    virtual std::optional<Complaint> SendComplaint() { return std::nullopt; }
-    bool PreVerifyMessage(const Complaint& qc, bool& retBan) const;
-    std::optional<CInv> ReceiveMessage(const Complaint& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    virtual std::optional<CDKGComplaint> SendComplaint() { return std::nullopt; }
+    bool PreVerifyMessage(const CDKGComplaint& qc, bool& retBan) const;
+    std::optional<CInv> ReceiveMessage(const CDKGComplaint& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
 
     // Phase 3: justification
-    virtual std::optional<Justification> VerifyAndJustify() EXCLUSIVE_LOCKS_REQUIRED(!invCs) { return std::nullopt; }
-    virtual std::optional<Justification> SendJustification(const Uint256HashSet& forMembers) { return std::nullopt; }
-    bool PreVerifyMessage(const Justification& qj, bool& retBan) const;
-    std::optional<CInv> ReceiveMessage(const Justification& qj) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    virtual std::optional<CDKGJustification> VerifyAndJustify() EXCLUSIVE_LOCKS_REQUIRED(!invCs)
+    {
+        return std::nullopt;
+    }
+    virtual std::optional<CDKGJustification> SendJustification(const Uint256HashSet& forMembers)
+    {
+        return std::nullopt;
+    }
+    bool PreVerifyMessage(const CDKGJustification& qj, bool& retBan) const;
+    std::optional<CInv> ReceiveMessage(const CDKGJustification& qj) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
 
     // Phase 4: commit
-    virtual std::optional<PrematureCommitment> VerifyAndCommit() { return std::nullopt; }
-    virtual std::optional<PrematureCommitment> SendCommitment() { return std::nullopt; }
-    bool PreVerifyMessage(const PrematureCommitment& qc, bool& retBan) const;
-    std::optional<CInv> ReceiveMessage(const PrematureCommitment& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    virtual std::optional<CDKGPrematureCommitment> VerifyAndCommit() { return std::nullopt; }
+    virtual std::optional<CDKGPrematureCommitment> SendCommitment() { return std::nullopt; }
+    bool PreVerifyMessage(const CDKGPrematureCommitment& qc, bool& retBan) const;
+    std::optional<CInv> ReceiveMessage(const CDKGPrematureCommitment& qc) EXCLUSIVE_LOCKS_REQUIRED(!invCs);
 
     // Phase 5: aggregate/finalize
     virtual std::vector<CFinalCommitment> FinalizeCommitments() EXCLUSIVE_LOCKS_REQUIRED(!invCs);
@@ -252,11 +243,10 @@ public:
     virtual CFinalCommitment FinalizeSingleCommitment();
 
     //! Look up a received message by hash. Used by CDKGSessionHandler subclasses to implement their Get* virtuals.
-    [[nodiscard]] bool GetContribution(const uint256& hash, Contribution& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
-    [[nodiscard]] bool GetComplaint(const uint256& hash, Complaint& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
-    [[nodiscard]] bool GetJustification(const uint256& hash, Justification& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
-    [[nodiscard]] bool GetPrematureCommitment(const uint256& hash, PrematureCommitment& ret) const
-        EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    [[nodiscard]] bool GetContribution(const uint256& hash, CDKGContribution& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    [[nodiscard]] bool GetComplaint(const uint256& hash, CDKGComplaint& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    [[nodiscard]] bool GetJustification(const uint256& hash, CDKGJustification& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
+    [[nodiscard]] bool GetPrematureCommitment(const uint256& hash, CDKGPrematureCommitment& ret) const EXCLUSIVE_LOCKS_REQUIRED(!invCs);
 
 public:
     [[nodiscard]] bool AreWeMember() const { return !myProTxHash.IsNull(); }
@@ -269,9 +259,10 @@ public:
     [[nodiscard]] Consensus::LLMQType GetType() const { return params.type; }
 
 protected:
-    virtual bool MaybeDecrypt(const CBLSIESMultiRecipientObjects<SecretKey>& obj, size_t idx, SecretKey& ret_obj)
+    //! The local member's share of the sender's secret, std::nullopt if it doesn't decrypt
+    virtual std::optional<QuorumSecKey> DecryptMyShare(const EncryptedShares& shares, const uint256& sender) const
     {
-        return false;
+        return std::nullopt;
     }
 
     [[nodiscard]] bool ShouldSimulateError(DKGError::type type) const;
@@ -282,8 +273,6 @@ protected:
 
     void MarkBadMember(size_t idx);
 };
-
-using CDKGSession = DKGSession<BLS12_381>;
 
 void SetSimulatedDKGErrorRate(DKGError::type type, double rate);
 double GetSimulatedErrorRate(DKGError::type type);

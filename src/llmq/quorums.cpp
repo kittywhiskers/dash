@@ -8,7 +8,6 @@
 #include <llmq/commitment.h>
 #include <util/helpers.h>
 
-#include <bls/bls.h>
 #include <dbwrapper.h>
 #include <evo/types.h>
 #include <hash.h>
@@ -133,19 +132,16 @@ CQuorum::CQuorum(const Consensus::LLMQParams& _params,
 
 CQuorum::~CQuorum() = default;
 
-bool CQuorum::SetVerificationVector(const std::vector<CBLSPublicKey>& quorumVecIn)
+bool CQuorum::SetReceivedVerificationVector(const QuorumVvec& vvec_in)
 {
-    const auto quorumVecInSerialized = ::SerializeHash(quorumVecIn);
-
-    LOCK(cs_vvec_shShare);
-    if (quorumVecInSerialized != qc->quorumVvecHash) {
+    if (vvec_in.GetHash() != qc->quorumVvecHash) {
         return false;
     }
-    quorumVvec = std::make_shared<std::vector<CBLSPublicKey>>(quorumVecIn);
+    SetVerificationVector(vvec_in);
     return true;
 }
 
-bool CQuorum::SetSecretKeyShare(const CBLSSecretKey& secretKeyShare, const uint256& protx_hash)
+bool CQuorum::SetSecretKeyShare(const QuorumSecKey& secretKeyShare, const uint256& protx_hash)
 {
     if (protx_hash.IsNull() || !secretKeyShare.IsValid() || (secretKeyShare.GetPublicKey() != GetPubKeyShare(GetMemberIndex(protx_hash)))) {
         return false;
@@ -171,16 +167,16 @@ bool CQuorum::IsValidMember(const uint256& proTxHash) const
     return false;
 }
 
-CBLSPublicKey CQuorum::GetPubKeyShare(size_t memberIdx) const
+QuorumPubKey CQuorum::GetPubKeyShare(size_t memberIdx) const
 {
     LOCK(cs_vvec_shShare);
     if (!HasVerificationVectorInternal() || memberIdx >= members.size() || !qc->validMembers[memberIdx]) {
-        return CBLSPublicKey();
+        return {};
     }
     const auto& m = members[memberIdx];
     auto [it, inserted] = m_pubkey_shares.try_emplace(m->proTxHash);
     if (inserted) {
-        it->second.PublicKeyShare(*quorumVvec, CBLSId(m->proTxHash));
+        it->second = quorumVvec.KeyShare(m->proTxHash);
     }
     return it->second;
 }
@@ -192,10 +188,10 @@ bool CQuorum::HasVerificationVector() const {
 
 bool CQuorum::HasVerificationVectorInternal() const {
     AssertLockHeld(cs_vvec_shShare);
-    return quorumVvec != nullptr;
+    return static_cast<bool>(quorumVvec);
 }
 
-CBLSSecretKey CQuorum::GetSkShare() const
+QuorumSecKey CQuorum::GetSkShare() const
 {
     LOCK(cs_vvec_shShare);
     return skShare;
@@ -219,14 +215,11 @@ void CQuorum::WriteContributions(CDBWrapper& db) const
     LOCK(cs_vvec_shShare);
     if (HasVerificationVectorInternal()) {
         DataStream s{};
-        WriteCompactSize(s, quorumVvec->size());
-        for (const auto& pubkey : *quorumVvec) {
-            s << pubkey;
-        }
+        s << AsType(quorumVvec, params.type);
         db.Write(std::make_pair(DB_QUORUM_QUORUM_VVEC, dbKey), Span{s});
     }
     if (skShare.IsValid()) {
-        db.Write(std::make_pair(DB_QUORUM_SK_SHARE, dbKey), skShare);
+        db.Write(std::make_pair(DB_QUORUM_SK_SHARE, dbKey), AsType(skShare, params.type));
     }
 }
 
@@ -239,19 +232,12 @@ bool CQuorum::ReadContributions(const CDBWrapper& db)
         return false;
     }
 
-    size_t vvec_size = ReadCompactSize(s);
-    CBLSPublicKey pubkey;
-    std::vector<CBLSPublicKey> qv;
-    for ([[maybe_unused]] size_t _ : util::irange(vvec_size)) {
-        s >> pubkey;
-        qv.emplace_back(pubkey);
-    }
-
     LOCK(cs_vvec_shShare);
-    quorumVvec = std::make_shared<std::vector<CBLSPublicKey>>(std::move(qv));
+    s >> AsType(quorumVvec, params.type);
     // We ignore the return value here as it is ok if this fails. If it fails, it usually means that we are not a
     // member of the quorum but observed the whole DKG process to have the quorum verification vector.
-    db.Read(std::make_pair(DB_QUORUM_SK_SHARE, dbKey), skShare);
+    OfType share{skShare, params.type};
+    db.Read(std::make_pair(DB_QUORUM_SK_SHARE, dbKey), share);
 
     return true;
 }

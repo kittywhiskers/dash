@@ -289,7 +289,7 @@ static UniValue BuildQuorumInfo(const llmq::CQuorumBlockProcessor& quorum_block_
                 if (quorum.params.is_single_member()) {
                     mo.pushKV("pubKeyShare", dmn->pdmnState->OperatorKey().ToString());
                 } else {
-                    CBLSPublicKey pubKey = quorum.GetPubKeyShare(i);
+                    const llmq::QuorumPubKey pubKey{quorum.GetPubKeyShare(i)};
                     if (pubKey.IsValid()) {
                         mo.pushKV("pubKeyShare", pubKey.ToString());
                     }
@@ -301,7 +301,7 @@ static UniValue BuildQuorumInfo(const llmq::CQuorumBlockProcessor& quorum_block_
         ret.pushKV("members", membersArr);
     }
     ret.pushKV("quorumPublicKey", quorum.qc->quorumPublicKey.ToString());
-    const CBLSSecretKey& skShare = quorum.GetSkShare();
+    const llmq::QuorumSecKey skShare{quorum.GetSkShare()};
     if (includeSkShare && skShare.IsValid()) {
         ret.pushKV("secretKeyShare", skShare.ToString());
     }

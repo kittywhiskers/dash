@@ -10,7 +10,7 @@
 #include <llmq/types.h>
 #include <saltedhasher.h>
 
-#include <bls/bls.h>
+#include <llmq/keys.h>
 #include <crypto/siphash.h>
 #include <serialize.h>
 #include <span.h>
@@ -183,13 +183,13 @@ public:
 private:
     // Recovery of public key shares is very slow, so we start a background thread that pre-populates a cache so that
     // the public key shares are ready when needed later
-    mutable std::map<uint256, CBLSPublicKey> m_pubkey_shares GUARDED_BY(cs_vvec_shShare);
+    mutable std::map<uint256, QuorumPubKey> m_pubkey_shares GUARDED_BY(cs_vvec_shShare);
     mutable std::atomic<bool> fQuorumDataRecoveryThreadRunning{false};
 
     mutable Mutex cs_vvec_shShare;
     // These are only valid when we either participated in the DKG or fully watched it
-    BLSVerificationVectorPtr quorumVvec GUARDED_BY(cs_vvec_shShare);
-    CBLSSecretKey skShare GUARDED_BY(cs_vvec_shShare);
+    QuorumVvec quorumVvec GUARDED_BY(cs_vvec_shShare);
+    QuorumSecKey skShare GUARDED_BY(cs_vvec_shShare);
 
 public:
     CQuorum(const Consensus::LLMQParams& _params,
@@ -197,17 +197,18 @@ public:
 
     ~CQuorum();
 
-    bool SetVerificationVector(const std::vector<CBLSPublicKey>& quorumVecIn) EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
-    void SetVerificationVector(BLSVerificationVectorPtr vvec_in) EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare)
+    //! False for a vector other than the one the commitment names
+    bool SetReceivedVerificationVector(const QuorumVvec& vvec_in) EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
+    void SetVerificationVector(QuorumVvec vvec_in) EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare)
     {
         LOCK(cs_vvec_shShare);
         quorumVvec = std::move(vvec_in);
     }
-    bool SetSecretKeyShare(const CBLSSecretKey& secretKeyShare, const uint256& protx_hash)
+    bool SetSecretKeyShare(const QuorumSecKey& secretKeyShare, const uint256& protx_hash)
         EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
 
     bool HasVerificationVector() const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
-    std::shared_ptr<const std::vector<CBLSPublicKey>> GetVerificationVector() const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare)
+    QuorumVvec GetVerificationVector() const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare)
     {
         LOCK(cs_vvec_shShare);
         return quorumVvec;
@@ -216,8 +217,8 @@ public:
     bool IsValidMember(const uint256& proTxHash) const;
     int GetMemberIndex(const uint256& proTxHash) const;
 
-    CBLSPublicKey GetPubKeyShare(size_t memberIdx) const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
-    CBLSSecretKey GetSkShare() const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
+    QuorumPubKey GetPubKeyShare(size_t memberIdx) const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
+    QuorumSecKey GetSkShare() const EXCLUSIVE_LOCKS_REQUIRED(!cs_vvec_shShare);
 
     //! Try to claim exclusive data recovery for this quorum. Returns true if claimed.
     bool TryClaimRecovery() const { bool expected = false; return fQuorumDataRecoveryThreadRunning.compare_exchange_strong(expected, true); }

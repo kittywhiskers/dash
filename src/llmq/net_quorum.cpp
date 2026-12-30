@@ -24,7 +24,6 @@
 #include <validation.h>
 
 #include <bls/bls.h>
-#include <bls/bls_ies.h>
 #include <chain.h>
 #include <consensus/params.h>
 #include <ctpl_stl.h>
@@ -63,6 +62,20 @@
 #include <vector>
 
 namespace llmq {
+namespace {
+//! Reads a vector of at most max_size encrypted shares of a quorum type. False for a longer one
+bool ReadEncryptedShares(DataStream& s, std::vector<EncryptedShare>& shares, size_t max_size, Consensus::LLMQType type)
+{
+    shares.clear();
+    const size_t size{ReadCompactSize(s)};
+    if (size > max_size) return false;
+    shares.resize(size);
+    for (EncryptedShare& share : shares) {
+        s >> AsType(share, type);
+    }
+    return true;
+}
+} // namespace
 
 NetQuorum::NetQuorum(PeerManagerInternal* peer_manager,
                      CConnman& connman, const ChainstateManager& chainman,
@@ -209,7 +222,7 @@ void NetQuorum::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataSt
                 }
                 return;
             }
-            ssResponseData << *pQuorum->GetVerificationVector();
+            ssResponseData << AsType(pQuorum->GetVerificationVector(), pQuorum->params.type);
         }
 
         // Check if request wants ENCRYPTED_CONTRIBUTIONS data
@@ -276,14 +289,15 @@ void NetQuorum::ProcessMessage(CNode& pfrom, const std::string& msg_type, DataSt
             // count cannot spend arbitrary CPU on doomed decodes. A mismatch — over
             // or under — is a protocol violation worth a full ban.
             const size_t expected_vvec_size{static_cast<size_t>(pQuorum->params.threshold)};
-            std::vector<CBLSPublicKey> verificationVector;
-            if (!UnserializeVectorWithMaxSize(vRecv, verificationVector, expected_vvec_size) ||
-                verificationVector.size() != expected_vvec_size) {
+            DataStream size_reader{Span{vRecv}.first(std::min<size_t>(vRecv.size(), 9))};
+            if (ReadCompactSize(size_reader) != expected_vvec_size) {
                 m_peer_manager->PeerMisbehaving(pfrom.GetId(), 100, "invalid quorum verification vector size");
                 return;
             }
 
-            if (pQuorum->SetVerificationVector(verificationVector)) {
+            QuorumVvec verificationVector;
+            vRecv >> AsType(verificationVector, pQuorum->params.type);
+            if (pQuorum->SetReceivedVerificationVector(verificationVector)) {
                 m_chainman.ActiveEvo().qman->WriteContributions(pQuorum);
                 m_chainman.ActiveEvo().qman->QueueQuorumForWarming(pQuorum);
             } else {
@@ -320,14 +334,17 @@ bool NetQuorum::ProcessContribQGETDATA(DataStream& ssResponseData, const CQuorum
         return true;
     }
 
-    std::vector<CBLSIESEncryptedObject<CBLSSecretKey>> vecEncrypted;
+    std::vector<EncryptedShare> vecEncrypted;
     if (!m_chainman.ActiveEvo().qman->GetEncryptedContributions(request.GetLLMQType(), block_index,
                                          quorum.qc->validMembers, request.GetProTxHash(), vecEncrypted)) {
         request.SetError(CQuorumDataRequest::Errors::ENCRYPTED_CONTRIBUTIONS_MISSING);
         return true;
     }
 
-    ssResponseData << vecEncrypted;
+    WriteCompactSize(ssResponseData, vecEncrypted.size());
+    for (const auto& share : vecEncrypted) {
+        ssResponseData << AsType(share, request.GetLLMQType());
+    }
     return false;
 }
 
@@ -343,7 +360,7 @@ bool NetQuorum::ProcessContribQDATA(const CNode& pfrom, DataStream& vRecv,
     }
 
     auto vvec = quorum.GetVerificationVector();
-    if (!vvec || vvec->size() != static_cast<size_t>(quorum.params.threshold)) {
+    if (!vvec || vvec.size() != static_cast<size_t>(quorum.params.threshold)) {
         LogPrint(BCLog::LLMQ, "NetQuorum::%s -- %s: No valid quorum verification vector available, from peer=%d\n",
                  __func__, NetMsgType::QDATA, pfrom.GetId());
         return false;
@@ -356,24 +373,28 @@ bool NetQuorum::ProcessContribQDATA(const CNode& pfrom, DataStream& vRecv,
         return false;
     }
 
-    std::vector<CBLSIESEncryptedObject<CBLSSecretKey>> vecEncrypted;
+    std::vector<EncryptedShare> vecEncrypted;
     const size_t expected_contributions{static_cast<size_t>(std::ranges::count(quorum.qc->validMembers, true))};
-    if (!UnserializeVectorWithMaxSize(vRecv, vecEncrypted, expected_contributions) ||
+    if (!ReadEncryptedShares(vRecv, vecEncrypted, expected_contributions, quorum.params.type) ||
         vecEncrypted.size() != expected_contributions) {
         m_peer_manager->PeerMisbehaving(pfrom.GetId(), 100, "invalid encrypted contribution vector size");
         return false;
     }
 
-    std::vector<CBLSSecretKey> vecSecretKeys;
-    vecSecretKeys.resize(vecEncrypted.size());
-    for (const auto i : util::irange(vecEncrypted.size())) {
-        if (!m_nodeman->Decrypt(vecEncrypted[i], memberIdx, vecSecretKeys[i]) ||
-            !vecSecretKeys[i].IsValid()) {
+    std::vector<QuorumSecKey> vecSecretKeys;
+    vecSecretKeys.reserve(vecEncrypted.size());
+    for (const auto i : util::irange(quorum.members.size())) {
+        if (!quorum.qc->validMembers[i]) continue;
+        // The shares are in the order of the valid members that sent them
+        const ShareContext context{quorum.params.type, quorum.qc->quorumHash, quorum.members[i]->proTxHash};
+        auto share{m_nodeman->DecryptShare(vecEncrypted[vecSecretKeys.size()], memberIdx, context)};
+        if (!share || !share->IsValid()) {
             // Reject an undecryptable or structurally-invalid (e.g. all-zero) share before
-            // it reaches AggregateSecretKeys()/AggregateInsecure(), which asserts validity.
+            // it is summed up with the others, which takes valid ones only.
             m_peer_manager->PeerMisbehaving(pfrom.GetId(), 10, "invalid contribution share");
             return false;
         }
+        vecSecretKeys.push_back(std::move(*share));
     }
 
     if (!m_role->SetQuorumSecretKeyShare(quorum, vecSecretKeys)) {

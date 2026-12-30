@@ -6,7 +6,6 @@
 
 #include <active/dkgsessionhandler.h>
 #include <bls/bls.h>
-#include <bls/bls_batchverifier.h>
 #include <bls/bls_ies.h>
 #include <chain.h>
 #include <chainparams.h>
@@ -23,9 +22,12 @@
 #include <llmq/dkgsession.h>
 #include <llmq/dkgsessionhandler.h>
 #include <llmq/dkgsessionmgr.h>
+#include <llmq/keys.h>
 #include <llmq/net_quorum.h>
 #include <llmq/params.h>
 #include <llmq/quorumsman.h>
+#include <llmq/scheme.h>
+#include <llmq/sigbatch.h>
 #include <llmq/utils.h>
 #include <logging.h>
 #include <masternode/meta.h>
@@ -77,9 +79,7 @@ size_t MaxDKGMessageSize(std::string_view msg_type, const Consensus::LLMQParams&
 {
     constexpr size_t COMPACT = 5;          // max CompactSize for any realistic count
     constexpr size_t PREFIX = 1 + 32 + 32; // llmqType + quorumHash + proTxHash
-    constexpr size_t PUBKEY = BLS_CURVE_PUBKEY_SIZE; // 48
-    constexpr size_t SIG = BLS_CURVE_SIG_SIZE;       // 96
-    constexpr size_t SECKEY = BLS_CURVE_SECKEY_SIZE; // 32
+    const auto [SECKEY, PUBKEY, SIG, ENVELOPE_HEADER]{KeyScheme::Get(params.type).GetSizes()};
     constexpr size_t BLOB = COMPACT + 128; // encrypted seckey blob, generous
     constexpr size_t SLACK = 1024;
     constexpr size_t HARD_CEILING = size_t{1} << 20; // 1 MiB
@@ -90,7 +90,7 @@ size_t MaxDKGMessageSize(std::string_view msg_type, const Consensus::LLMQParams&
     size_t cap = 0;
     if (msg_type == NetMsgType::QCONTRIB) {
         // llmqType/quorumHash/proTxHash + vvec + contributions(IES) + sig
-        cap = PREFIX + (COMPACT + threshold * PUBKEY) + (PUBKEY + 32 + COMPACT + size * BLOB) + SIG;
+        cap = PREFIX + (COMPACT + threshold * PUBKEY) + (ENVELOPE_HEADER + COMPACT + size * BLOB) + SIG;
     } else if (msg_type == NetMsgType::QJUSTIFICATION) {
         // ... + contributions(index u32 + seckey) + sig
         cap = PREFIX + (COMPACT + size * (4 + SECKEY)) + SIG;
@@ -139,8 +139,8 @@ bool CheckContributionWireStructure(DataStream& ds, const Consensus::LLMQParams&
     if (ReadCompactSize(ds) != threshold) { // vvec
         return false;
     }
-    ds.ignore(threshold * CBLSPublicKey::SerSize);
-    ds.ignore(CBLSPublicKey::SerSize + 32); // IES ephemeralPubKey + ivSeed
+    ds.ignore(threshold * KeyScheme::Get(params.type).GetSizes().pubkey);
+    ds.ignore(KeyScheme::Get(params.type).GetSizes().envelope_header);
     const uint64_t blob_count = ReadCompactSize(ds);
     if (blob_count < min_size || blob_count > size) {
         return false;
@@ -148,7 +148,7 @@ bool CheckContributionWireStructure(DataStream& ds, const Consensus::LLMQParams&
     for (uint64_t i = 0; i < blob_count; ++i) {
         ds.ignore(ReadCompactSize(ds)); // encrypted contribution blob
     }
-    ds.ignore(CBLSSignature::SerSize);
+    ds.ignore(KeyScheme::Get(params.type).GetSizes().sig);
     return ds.empty();
 }
 
@@ -162,7 +162,7 @@ bool CheckComplaintWireStructure(DataStream& ds, const Consensus::LLMQParams& pa
     if (bad_members != complain_for_members) {
         return false;
     }
-    ds.ignore(CBLSSignature::SerSize);
+    ds.ignore(KeyScheme::Get(params.type).GetSizes().sig);
     return ds.empty();
 }
 
@@ -175,8 +175,8 @@ bool CheckJustificationWireStructure(DataStream& ds, const Consensus::LLMQParams
     if (contribution_count > size) {
         return false;
     }
-    ds.ignore(contribution_count * (4 + CBLSSecretKey::SerSize)); // {u32 index, encrypted key share}
-    ds.ignore(CBLSSignature::SerSize);
+    ds.ignore(contribution_count * (4 + KeyScheme::Get(params.type).GetSizes().seckey)); // {u32 index, key share}
+    ds.ignore(KeyScheme::Get(params.type).GetSizes().sig);
     return ds.empty();
 }
 
@@ -187,7 +187,7 @@ bool CheckPrematureCommitmentWireStructure(DataStream& ds, const Consensus::LLMQ
     ds.ignore(DKG_MSG_PREFIX_SIZE);
     ReadBoundedDynBitset(ds, size); // validMembers
     // quorumPublicKey + quorumVvecHash + quorumSig + sig
-    ds.ignore(CBLSPublicKey::SerSize + 32 + 2 * CBLSSignature::SerSize);
+    ds.ignore(KeyScheme::Get(params.type).GetSizes().pubkey + 32 + 2 * KeyScheme::Get(params.type).GetSizes().sig);
     return ds.empty();
 }
 
@@ -221,8 +221,8 @@ bool CheckDKGMessageStructure(const CDKGContribution& qc, const Consensus::LLMQP
     const size_t size = params.size > 0 ? static_cast<size_t>(params.size) : 0;
     const size_t min_size = params.minSize > 0 ? static_cast<size_t>(params.minSize) : 0;
     const size_t threshold = params.threshold > 0 ? static_cast<size_t>(params.threshold) : 0;
-    return qc.vvec != nullptr && qc.vvec->size() == threshold && qc.contributions != nullptr &&
-           qc.contributions->blobs.size() >= min_size && qc.contributions->blobs.size() <= size;
+    return qc.vvec && qc.vvec.size() == threshold && qc.contributions != nullptr &&
+           qc.contributions->size() >= min_size && qc.contributions->size() <= size;
 }
 
 bool CheckDKGMessageStructure(const CDKGComplaint& qc, const Consensus::LLMQParams& params)
@@ -347,11 +347,11 @@ bool ProcessPendingMessageBatch(const CConnman& connman, CDKGSession& session, c
         return true;
     }
 
-    CBLSBatchVerifier<NodeId, size_t> verifier{/*_secureVerification=*/false, /*_perMessageFallback=*/true};
+    SigBatchVerifier<NodeId, size_t> verifier{/*per_message_fallback=*/true};
     for (size_t i = 0; i < preverifiedMessages.size(); ++i) {
         const auto& [nodeId, msg] = preverifiedMessages[i];
         const auto* member = session.GetMember(msg->proTxHash);
-        const CBLSPublicKey pubKey{member ? member->dmn->pdmnState->pubKeyOperator.Get() : CBLSPublicKey{}};
+        const QuorumPubKey pubKey{member ? member->operatorKey : QuorumPubKey{}};
         // PushMessage() asserts that both are valid
         if (!msg->sig.IsValid() || !pubKey.IsValid()) {
             verifier.badSources.emplace(nodeId);

@@ -4,14 +4,12 @@
 
 #include <llmq/dkgsessionmgr.h>
 
-#include <bls/bls_ies.h>
 #include <evo/deterministicmns.h>
 #include <llmq/dkgsessionhandler.h>
 #include <llmq/utils.h>
 #include <util/helpers.h>
 #include <util/std23.h>
 
-#include <bls/bls.h>
 #include <chain.h>
 #include <consensus/params.h>
 #include <dbwrapper.h>
@@ -150,13 +148,10 @@ bool CDKGSessionManager::GetPrematureCommitment(const uint256& hash, CDKGPrematu
     return false;
 }
 
-void CDKGSessionManager::WriteVerifiedVvecContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const BLSVerificationVectorPtr& vvec)
+void CDKGSessionManager::WriteVerifiedVvecContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const QuorumVvec& vvec)
 {
     DataStream s{};
-    WriteCompactSize(s, vvec->size());
-    for (const auto& pubkey : *vvec) {
-        s << pubkey;
-    }
+    s << AsType(vvec, llmqType);
     db->Write(std::make_tuple(DB_VVEC, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), Span{s});
 
     // Reading the vvec back at commit time costs a point decompression and subgroup check per coefficient
@@ -166,9 +161,9 @@ void CDKGSessionManager::WriteVerifiedVvecContribution(Consensus::LLMQType llmqT
     entry.vvec = vvec;
 }
 
-void CDKGSessionManager::WriteVerifiedSkContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const CBLSSecretKey& skContribution)
+void CDKGSessionManager::WriteVerifiedSkContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const QuorumSecKey& skContribution)
 {
-    db->Write(std::make_tuple(DB_SKCONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), skContribution);
+    db->Write(std::make_tuple(DB_SKCONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), AsType(skContribution, llmqType));
 
     LOCK(contributionsCacheCs);
     if (auto it = contributionsCache.find({llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash}); it != contributionsCache.end()) {
@@ -176,12 +171,12 @@ void CDKGSessionManager::WriteVerifiedSkContribution(Consensus::LLMQType llmqTyp
     }
 }
 
-void CDKGSessionManager::WriteEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const CBLSIESMultiRecipientObjects<CBLSSecretKey>& contributions)
+void CDKGSessionManager::WriteEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const EncryptedShares& contributions)
 {
-    db->Write(std::make_tuple(DB_ENC_CONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), contributions);
+    db->Write(std::make_tuple(DB_ENC_CONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), AsType(contributions, llmqType));
 }
 
-bool CDKGSessionManager::GetVerifiedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, std::vector<uint16_t>& memberIndexesRet, std::vector<BLSVerificationVectorPtr>& vvecsRet, std::vector<CBLSSecretKey>& skContributionsRet) const
+bool CDKGSessionManager::GetVerifiedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, std::vector<uint16_t>& memberIndexesRet, std::vector<QuorumVvec>& vvecsRet, std::vector<QuorumSecKey>& skContributionsRet) const
 {
     auto members = utils::GetAllQuorumMembers(llmqType, {m_dmnman, m_qsnapman, m_chainman, pQuorumBaseBlockIndex});
 
@@ -207,19 +202,15 @@ bool CDKGSessionManager::GetVerifiedContributions(Consensus::LLMQType llmqType, 
                              proTxHash.ToString());
                     return false;
                 }
-                size_t vvec_size = ReadCompactSize(s);
-                CBLSPublicKey pubkey;
-                std::vector<CBLSPublicKey> qv;
-                for ([[maybe_unused]] size_t _ : util::irange(vvec_size)) {
-                    s >> pubkey;
-                    qv.emplace_back(pubkey);
-                }
-                auto vvecPtr = std::make_shared<std::vector<CBLSPublicKey>>(std::move(qv));
+                QuorumVvec vvec;
+                s >> AsType(vvec, llmqType);
 
-                CBLSSecretKey skContribution;
-                db->Read(std::make_tuple(DB_SKCONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash), skContribution);
+                QuorumSecKey skContribution;
+                OfType contribution{skContribution, llmqType};
+                db->Read(std::make_tuple(DB_SKCONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), proTxHash),
+                         contribution);
 
-                it = contributionsCache.emplace(cacheKey, ContributionsCacheEntry{SteadyClock::now(), vvecPtr, skContribution}).first;
+                it = contributionsCache.emplace(cacheKey, ContributionsCacheEntry{SteadyClock::now(), vvec, skContribution}).first;
             }
 
             memberIndexesRet.emplace_back(i);
@@ -230,7 +221,7 @@ bool CDKGSessionManager::GetVerifiedContributions(Consensus::LLMQType llmqType, 
     return true;
 }
 
-bool CDKGSessionManager::GetEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, const uint256& nProTxHash, std::vector<CBLSIESEncryptedObject<CBLSSecretKey>>& vecRet) const
+bool CDKGSessionManager::GetEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, const uint256& nProTxHash, std::vector<EncryptedShare>& vecRet) const
 {
     auto members = utils::GetAllQuorumMembers(llmqType, {m_dmnman, m_qsnapman, m_chainman, pQuorumBaseBlockIndex});
 
@@ -252,8 +243,9 @@ bool CDKGSessionManager::GetEncryptedContributions(Consensus::LLMQType llmqType,
 
     for (const auto i : util::irange(members.size())) {
         if (validMembers[i]) {
-            CBLSIESMultiRecipientObjects<CBLSSecretKey> encryptedContributions;
-            if (!db->Read(std::make_tuple(DB_ENC_CONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), members[i]->proTxHash), encryptedContributions)) {
+            EncryptedShares encryptedContributions;
+            OfType contributions_of_type{encryptedContributions, llmqType};
+            if (!db->Read(std::make_tuple(DB_ENC_CONTRIB, llmqType, pQuorumBaseBlockIndex->GetBlockHash(), members[i]->proTxHash), contributions_of_type)) {
                 LogPrint(BCLog::LLMQ, "CDKGSessionManager::%s -- can't read from db, nProTxHash=%s\n", __func__, nProTxHash.ToString());
                 return false;
             }
@@ -269,7 +261,7 @@ void CDKGSessionManager::CleanupCache() const
     const auto curTime = SteadyClock::now();
     // A vvec still referenced elsewhere (by its DKG session) costs nothing to keep and is expensive to reload
     std::erase_if(contributionsCache, [&](const auto& entry) {
-        return entry.second.vvec.use_count() == 1 && curTime - entry.second.entryTime > MAX_CONTRIBUTION_CACHE_TIME;
+        return entry.second.vvec.UseCount() == 1 && curTime - entry.second.entryTime > MAX_CONTRIBUTION_CACHE_TIME;
     });
 }
 

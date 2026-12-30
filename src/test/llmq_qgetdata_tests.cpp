@@ -46,14 +46,11 @@ struct MockMasternodeRole final : public QuorumRole {
     explicit MockMasternodeRole(CQuorumManager& qman) : QuorumRole(qman) {}
     bool IsMasternode() const override { return true; }
     bool IsWatching() const override { return false; }
-    bool SetQuorumSecretKeyShare(CQuorum& /*quorum*/, Span<CBLSSecretKey> /*skContributions*/) const override
+    bool SetQuorumSecretKeyShare(CQuorum& /*quorum*/, Span<const QuorumSecKey> /*skContributions*/) const override
     {
         return false;
     }
-    BLSVerificationVectorPtr BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> /*vvecs*/) const override
-    {
-        return nullptr;
-    }
+    QuorumVvec BuildQuorumVvec(const CQuorum& /*quorum*/, Span<const QuorumVvec> /*vvecs*/) const override { return {}; }
 };
 
 struct QGetDataSetup : public TestingSetup {

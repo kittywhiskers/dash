@@ -5,8 +5,9 @@
 #ifndef BITCOIN_LLMQ_DKGSESSIONMGR_H
 #define BITCOIN_LLMQ_DKGSESSIONMGR_H
 
-#include <bls/bls.h>
 #include <dbwrapper.h>
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
 #include <llmq/params.h>
 #include <sync.h>
 #include <uint256.h>
@@ -21,31 +22,17 @@
 #include <utility>
 #include <vector>
 
-template <class T>
-class CBLSIESMultiRecipientObjects;
-template <class T>
-class CBLSIESEncryptedObject;
-
 class CBlockIndex;
 class CDeterministicMNManager;
 class ChainstateManager;
 class SporkReader;
 
-struct BLS12_381;
 namespace llmq
 {
-template <typename Curve>
-class DKGContribution;
-template <typename Curve>
-class DKGComplaint;
-template <typename Curve>
-class DKGJustification;
-template <typename Curve>
-class DKGPrematureCommitment;
-using CDKGContribution = DKGContribution<BLS12_381>;
-using CDKGComplaint = DKGComplaint<BLS12_381>;
-using CDKGJustification = DKGJustification<BLS12_381>;
-using CDKGPrematureCommitment = DKGPrematureCommitment<BLS12_381>;
+class CDKGComplaint;
+class CDKGContribution;
+class CDKGJustification;
+class CDKGPrematureCommitment;
 class CDKGSessionHandler;
 class CQuorumSnapshotManager;
 
@@ -88,8 +75,8 @@ private:
     };
     struct ContributionsCacheEntry {
         SteadyClock::time_point entryTime;
-        BLSVerificationVectorPtr vvec;
-        CBLSSecretKey skContribution;
+        QuorumVvec vvec;
+        QuorumSecKey skContribution;
     };
     mutable std::map<ContributionsCacheKey, ContributionsCacheEntry> contributionsCache GUARDED_BY(contributionsCacheCs);
 
@@ -141,19 +128,19 @@ public:
     bool GetPrematureCommitment(const uint256& hash, CDKGPrematureCommitment& ret) const;
 
     // Contributions are written while in the DKG
-    void WriteVerifiedVvecContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const BLSVerificationVectorPtr& vvec)
+    void WriteVerifiedVvecContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const QuorumVvec& vvec)
         EXCLUSIVE_LOCKS_REQUIRED(!contributionsCacheCs);
-    void WriteVerifiedSkContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const CBLSSecretKey& skContribution)
+    void WriteVerifiedSkContribution(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const QuorumSecKey& skContribution)
         EXCLUSIVE_LOCKS_REQUIRED(!contributionsCacheCs);
     bool GetVerifiedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex,
                                   const std::vector<bool>& validMembers, std::vector<uint16_t>& memberIndexesRet,
-                                  std::vector<BLSVerificationVectorPtr>& vvecsRet,
-                                  std::vector<CBLSSecretKey>& skContributionsRet) const
+                                  std::vector<QuorumVvec>& vvecsRet,
+                                  std::vector<QuorumSecKey>& skContributionsRet) const
         EXCLUSIVE_LOCKS_REQUIRED(!contributionsCacheCs);
     /// Write encrypted (unverified) DKG contributions for the member with the given proTxHash to the llmqDb
-    void WriteEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const CBLSIESMultiRecipientObjects<CBLSSecretKey>& contributions);
+    void WriteEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const uint256& proTxHash, const EncryptedShares& contributions);
     /// Read encrypted (unverified) DKG contributions for the member with the given proTxHash from the llmqDb
-    bool GetEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, const uint256& proTxHash, std::vector<CBLSIESEncryptedObject<CBLSSecretKey>>& vecRet) const;
+    bool GetEncryptedContributions(Consensus::LLMQType llmqType, const CBlockIndex* pQuorumBaseBlockIndex, const std::vector<bool>& validMembers, const uint256& proTxHash, std::vector<EncryptedShare>& vecRet) const;
 
     void CleanupOldContributions() const;
 

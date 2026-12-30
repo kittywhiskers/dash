@@ -44,9 +44,6 @@
 #include <type_traits>
 #include <utility>
 
-template <typename Object>
-class CBLSIESEncryptedObject;
-
 namespace llmq {
 CQuorumManager::CQuorumManager(CDeterministicMNManager& dmnman, CQuorumBlockProcessor& _quorumBlockProcessor,
                                CQuorumSnapshotManager& qsnapman, const ChainstateManager& chainman,
@@ -67,7 +64,7 @@ const Consensus::Params& CQuorumManager::GetConsensus() const { return m_chainma
 
 bool CQuorumManager::GetEncryptedContributions(Consensus::LLMQType llmq_type, const CBlockIndex* block_index,
                                                const std::vector<bool>& valid_members, const uint256& protx_hash,
-                                               std::vector<CBLSIESEncryptedObject<CBLSSecretKey>>& vec_enc) const
+                                               std::vector<EncryptedShare>& vec_enc) const
 {
     if (m_qdkgsman) {
         return m_qdkgsman->GetEncryptedContributions(llmq_type, block_index, valid_members, protx_hash, vec_enc);
@@ -126,8 +123,8 @@ CQuorumPtr CQuorumManager::BuildQuorumFromCommitment(const Consensus::LLMQType l
 bool CQuorumManager::BuildQuorumContributions(const CFinalCommitmentPtr& fqc, const std::shared_ptr<CQuorum>& quorum) const
 {
     std::vector<uint16_t> memberIndexes;
-    std::vector<BLSVerificationVectorPtr> vvecs;
-    std::vector<CBLSSecretKey> skContributions;
+    std::vector<QuorumVvec> vvecs;
+    std::vector<QuorumSecKey> skContributions;
     if (!m_qdkgsman || !m_handler ||
         !m_qdkgsman->GetVerifiedContributions(fqc->llmqType, quorum->m_quorum_base_block_index,
                                             fqc->validMembers, memberIndexes, vvecs, skContributions)) {
@@ -135,7 +132,7 @@ bool CQuorumManager::BuildQuorumContributions(const CFinalCommitmentPtr& fqc, co
     }
 
     cxxtimer::Timer t2(true);
-    quorum->SetVerificationVector(m_handler->BuildQuorumVerificationVector(vvecs));
+    quorum->SetVerificationVector(m_handler->BuildQuorumVvec(*quorum, vvecs));
     if (!quorum->HasVerificationVector()) {
         LogPrint(BCLog::LLMQ, "CQuorumManager::%s -- failed to build quorumVvec\n", __func__);
         // without the quorum vvec, there can't be a skShare, so we fail here. Failure is not fatal here, as it still

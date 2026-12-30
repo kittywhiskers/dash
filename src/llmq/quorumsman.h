@@ -29,7 +29,6 @@
 #include <unordered_map>
 #include <vector>
 
-class CBLSSecretKey;
 namespace Consensus {
 enum class LLMQType : uint8_t;
 } // namespace Consensus
@@ -39,10 +38,6 @@ struct Params;
 } // namespace Consensus
 template <typename C>
 class Span;
-template <typename Object>
-class CBLSIESEncryptedObject;
-
-class CBLSSignature;
 class CBlockIndex;
 class CChain;
 class CDeterministicMNManager;
@@ -141,7 +136,7 @@ public:
 
     bool GetEncryptedContributions(Consensus::LLMQType llmq_type, const CBlockIndex* block_index,
                                    const std::vector<bool>& valid_members, const uint256& protx_hash,
-                                   std::vector<CBLSIESEncryptedObject<CBLSSecretKey>>& vec_enc) const;
+                                   std::vector<EncryptedShare>& vec_enc) const;
 
     static bool HasQuorum(Consensus::LLMQType llmqType, const CQuorumBlockProcessor& quorum_block_processor, const uint256& quorumHash);
     static bool HasQuorum(Consensus::LLMQType llmqType, const CQuorumBlockProcessor& quorum_block_processor,
@@ -296,8 +291,8 @@ public:
     virtual bool IsMasternode() const = 0;
     virtual bool IsWatching() const = 0;
     virtual uint256 GetProTxHash() const { return {}; }
-    virtual bool SetQuorumSecretKeyShare(CQuorum& quorum, Span<CBLSSecretKey> skContributions) const = 0;
-    virtual BLSVerificationVectorPtr BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> vvecs) const = 0;
+    virtual bool SetQuorumSecretKeyShare(CQuorum& quorum, Span<const QuorumSecKey> skContributions) const = 0;
+    virtual QuorumVvec BuildQuorumVvec(const CQuorum& quorum, Span<const QuorumVvec> vvecs) const = 0;
     //! Computes the public key shares of a new quorum ahead of their first use, if this role verifies signature shares
     virtual void QueueQuorumForWarming(CQuorumCPtr quorum) const {}
 };

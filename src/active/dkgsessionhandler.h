@@ -28,14 +28,11 @@ class ChainstateManager;
 class CDeterministicMNManager;
 class CMasternodeMetaMan;
 class CSporkManager;
-struct BLS12_381;
 namespace Consensus {
 struct LLMQParams;
 } // namespace Consensus
 namespace llmq {
-template <typename Curve>
-class DKGSession;
-using CDKGSession = DKGSession<BLS12_381>;
+class CDKGSession;
 class CDKGDebugManager;
 class CDKGSessionManager;
 class CQuorumBlockProcessor;

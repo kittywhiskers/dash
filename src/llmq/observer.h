@@ -46,8 +46,8 @@ public:
     bool IsMasternode() const override { return false; }
     // We are only initialized if watch-only mode is enabled
     bool IsWatching() const override { return true; }
-    bool SetQuorumSecretKeyShare(CQuorum& quorum, Span<CBLSSecretKey> skContributions) const override { return false; }
-    BLSVerificationVectorPtr BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> vvecs) const override;
+    bool SetQuorumSecretKeyShare(CQuorum& quorum, Span<const QuorumSecKey> skContributions) const override { return false; }
+    QuorumVvec BuildQuorumVvec(const CQuorum& quorum, Span<const QuorumVvec> vvecs) const override;
 protected:
     // CValidationInterface
     void InitializeCurrentBlockTip(const CBlockIndex* tip, bool ibd) override;

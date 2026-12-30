@@ -10,6 +10,7 @@
 #include <llmq/options_args.h>
 #include <llmq/quorumsman.h>
 #include <spork.h>
+#include <validation.h>
 
 class ChainstateManager;
 
@@ -27,9 +28,9 @@ ObserverContext::ObserverContext(CDeterministicMNManager& dmnman, llmq::CQuorumM
 
 ObserverContext::~ObserverContext() = default;
 
-BLSVerificationVectorPtr ObserverContext::BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> vvecs) const
+QuorumVvec ObserverContext::BuildQuorumVvec(const CQuorum& quorum, Span<const QuorumVvec> vvecs) const
 {
-    return m_bls_worker->BuildQuorumVerificationVector(vvecs);
+    return DKGKeys::Make(quorum.params.type, *m_bls_worker)->BuildQuorumVvec(quorum.qc->quorumHash, vvecs);
 }
 
 void ObserverContext::InitializeCurrentBlockTip(const CBlockIndex* tip, bool ibd)

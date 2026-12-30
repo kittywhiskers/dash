@@ -5,6 +5,8 @@
 #ifndef BITCOIN_ACTIVE_CONTEXT_H
 #define BITCOIN_ACTIVE_CONTEXT_H
 
+#include <llmq/dkgkeys.h>
+#include <llmq/keys.h>
 #include <llmq/quorumsman.h>
 #include <sync.h>
 
@@ -91,8 +93,8 @@ public:
     bool IsMasternode() const override;
     bool IsWatching() const override;
     uint256 GetProTxHash() const override;
-    bool SetQuorumSecretKeyShare(llmq::CQuorum& quorum, Span<CBLSSecretKey> skContributions) const override;
-    BLSVerificationVectorPtr BuildQuorumVerificationVector(Span<BLSVerificationVectorPtr> vvecs) const override;
+    bool SetQuorumSecretKeyShare(llmq::CQuorum& quorum, Span<const llmq::QuorumSecKey> skContributions) const override;
+    llmq::QuorumVvec BuildQuorumVvec(const llmq::CQuorum& quorum, Span<const llmq::QuorumVvec> vvecs) const override;
     void QueueQuorumForWarming(llmq::CQuorumCPtr pQuorum) const override EXCLUSIVE_LOCKS_REQUIRED(!m_cache_cs);
 
 protected:
