@@ -47,6 +47,13 @@ enum class LLMQType : uint8_t {
     LLMQ_DEVNET_DIP0024 = 105, // 8 members, 4 (50%) threshold, one per hour. Params might differ when -llmqdevnetparams is used
 };
 
+//! The curve of a quorum type's keys and signatures, see llmq::KeyScheme
+enum class LLMQCurve : uint8_t {
+    BLS12_381,
+};
+
+constexpr LLMQCurve CurveOf(LLMQType) { return LLMQCurve::BLS12_381; }
+
 // Configures a LLMQ and its DKG
 // See https://github.com/dashpay/dips/blob/master/dip-0006.md for more details
 struct LLMQParams {

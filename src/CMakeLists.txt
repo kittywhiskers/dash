@@ -377,6 +377,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   llmq/dkgsessionhandler.cpp
   llmq/dkgsessionmgr.cpp
   llmq/ehf_signals.cpp
+  llmq/keys.cpp
   llmq/net_dkg.cpp
   llmq/net_quorum.cpp
   llmq/net_signing.cpp
@@ -385,6 +386,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   llmq/quorumproofs.cpp
   llmq/quorums.cpp
   llmq/quorumsman.cpp
+  llmq/scheme.cpp
   llmq/signhash.cpp
   llmq/signing.cpp
   llmq/signing_shares.cpp
