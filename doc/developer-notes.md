@@ -515,22 +515,36 @@ prints or parses either encoding.
 
 ### BLS curves
 
-The two schemes above belong to BLS12-381, the curve of `CBLSSecretKey`,
-`CBLSPublicKey` and `CBLSSignature` (`bls/bls.h`). For BLS24-509 use the types of
-[dash-pkc](dependencies.md#dash-pkc) directly (`dashpay/pkc/bls24.hpp`);
-`bls/bls24.h` only serializes them. An object never tells its curve at run time.
+There are three layers:
 
-- `dashpay::pkc::Bls24Context::get()` verifies, sums keys and derives shares
-  through its caches. It aborts unless `kernel::SanityChecks()` passed before.
-- Verify many signatures with `verify_batch_digests()`, which gives the result
-  of each, and not one by one.
-- Check `verify_possession()` where a public key is registered, before it is
-  stored. The verification of aggregates, `fast_verify_aggregates_digest()`
-  included, is forgeable with keys that were not checked.
+- `bls/` has BLS12-381: the `CBLS*` classes over blst, their schemes and share
+  encryption. It knows no other curve.
+- BLS24-509 comes from [dash-pkc](dependencies.md#dash-pkc), whose context
+  `kernel::SanityChecks()` opens. `bls/bls24.h` only serializes its types. An
+  `Encoded` object keeps the bytes it was read from, so check `IsValid()` or
+  `Get()` where they come from a peer.
+- `llmq/` uses `QuorumPubKey`, `QuorumSig`, `QuorumSecKey` and `QuorumVvec`
+  (`llmq/keys.h`), which hold an object of either curve, and `SigBatchVerifier`
+  (`llmq/sigbatch.h`). What a curve does its own way is behind `KeyScheme`
+  (`llmq/scheme.h`) and `DKGKeys` (`llmq/dkgkeys.h`), which have one
+  implementation per curve: that of BLS24-509 is in the files named `*_bls24.cpp`.
 
-Code that is the same for every curve takes the curve as a template parameter,
-such as `BLS12_381`, which names the types: `BLSCurveWorker`,
-`BLSIESEncryptedBlob`, `CBLSBatchVerifier`.
+The bytes do not say the curve. It comes from the quorum type
+(`Consensus::CurveOf()`), so read and write these objects through `AsType()`.
+Objects of two curves are never equal and have no sum, and a signature never
+verifies under a key of the other curve. Code that is about one curve asks for
+`Curve()` and takes `Bls12()` or `Bls24()`; keep that out of the rest of `llmq/`.
+
+On BLS24-509 the members' signature of a commitment is a plain sum, which is
+forgeable with keys whose owner did not prove to have the secret key. Check the
+proof of possession where a public key is registered, before it is stored.
+
+A masternode has an operator key on BLS24-509 from version 4 of its state on, or
+none once it is revoked. A version 4 provider transaction brings the key with its
+proof as a `ProvenOperatorKey`, and `RatchetViolation()` refuses what would take a
+masternode back below version 4. The members of a quorum type on BLS24-509 are
+drawn from the masternodes that have the key; take a member's key with
+`KeyScheme::OperatorKey()`, not from `pubKeyOperator`.
 
 ### Valgrind suppressions file
 
